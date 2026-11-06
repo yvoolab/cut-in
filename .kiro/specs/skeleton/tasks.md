@@ -7,24 +7,24 @@ Requirement IDs refer to `.kiro/specs/skeleton/requirements.md`.
 
 ## Setup
 
-**T1** — Initialise the `skeleton/` package: `package.json` with `"type": "module"`, TypeScript `tsconfig.json` (strict, `moduleResolution: bundler`), Vitest config, and `fast-check` + `ts-fsrs` as dependencies.
+**T1** ✅ — Initialise the `skeleton/` package: `package.json` with `"type": "module"`, TypeScript `tsconfig.json` (strict, `moduleResolution: bundler`), Vitest config, and `fast-check` + `ts-fsrs` as dependencies.
 _Req: all_
 
 ---
 
 ## Types (R3, R5, R6)
 
-**T2** — Write `skeleton/src/types.ts`: `AppState` union, `SkeletonEvent` union, `ContentSource`, `DrillHandler`, `DrillResult`, `ReviewItem`, `AppAdapter`, `SkeletonController` interfaces. No implementation.
+**T2** ✅ — Write `skeleton/src/types.ts`: `AppState` union, `SkeletonEvent` union, `ContentSource`, `DrillHandler`, `DrillResult`, `ReviewItem`, `AppAdapter`, `SkeletonController` interfaces. No implementation.
 _Req: R3, R5, R6_
 
 ---
 
 ## State machine (R3)
 
-**T3** — Implement `skeleton/src/state-machine.ts`: transition table as a plain `Map<AppState, Map<SkeletonEvent, AppState>>`, `transition()` function, `IllegalTransitionError` class. Pure — no I/O.
+**T3** ✅ — Implement `skeleton/src/state-machine.ts`: transition table as a plain `Map<AppState, Map<SkeletonEvent, AppState>>`, `transition()` function, `IllegalTransitionError` class. Pure — no I/O.
 _Req: R3_
 
-**T4** — Write property-based tests in `skeleton/src/__tests__/state-machine.test.ts`:
+**T4** ✅ — Write property-based tests in `skeleton/src/__tests__/state-machine.test.ts`:
 - illegal (state, event) pairs always throw.
 - valid random walks reach the expected state.
 _Req: R3_
