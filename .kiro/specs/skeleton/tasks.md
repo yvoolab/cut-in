@@ -54,10 +54,10 @@ _Req: R2, R6 (kids privacy)_
 
 ## Review store (R5)
 
-**T8** — Implement `skeleton/src/review-store.ts`: `upsert(item)`, `nextDue()`, `rate(id, rating)` backed by `localStorage` key `skeleton:fsrs:cards`. Use `ts-fsrs` for scheduling.
+**T8** ✅ — Implement `skeleton/src/review-store.ts`: `upsert(item)`, `nextDue()`, `rate(id, rating)` backed by `localStorage` key `skeleton:fsrs:cards`. Use `ts-fsrs` for scheduling.
 _Req: R5_
 
-**T9** — Write property-based tests in `skeleton/src/__tests__/review-store.test.ts`:
+**T9** ✅ — Write property-based tests in `skeleton/src/__tests__/review-store.test.ts`:
 - successive Good ratings produce non-decreasing `scheduledDays`.
 - `card.due >= Date.now()` immediately after every `rate()` call.
 _Req: R5_
@@ -66,7 +66,7 @@ _Req: R5_
 
 ## Session store (R4)
 
-**T10** — Implement `skeleton/src/session-store.ts`: `save(snapshot)` and `restore(): Snapshot | null` using `localStorage` key `skeleton:session`. `Snapshot` = `{ state: AppState; position: unknown }`.
+**T10** ✅ — Implement `skeleton/src/session-store.ts`: `save(snapshot)` and `restore(): Snapshot | null` using `localStorage` key `skeleton:session`. `Snapshot` = `{ state: AppState; position: unknown }`.
 _Req: R4_
 
 ---
