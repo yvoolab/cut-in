@@ -88,3 +88,107 @@ export interface SkeletonController {
   /** Tear down all resources. */
   dispose(): void;
 }
+
+// ---------------------------------------------------------------------------
+// Injectable browser-API interfaces (for testability in Node — T5, T6, T7, T11)
+// ---------------------------------------------------------------------------
+
+/**
+ * Minimal AudioContext surface used by the audio player.
+ * Production: pass `new AudioContext()`.
+ * Tests: pass a stub.
+ */
+export interface IAudioContext {
+  readonly state: AudioContextState;
+  decodeAudioData(arrayBuffer: ArrayBuffer): Promise<AudioBuffer>;
+  createBufferSource(): IAudioBufferSourceNode;
+  resume(): Promise<void>;
+  close(): Promise<void>;
+}
+
+/** Minimal AudioBufferSourceNode surface. */
+export interface IAudioBufferSourceNode {
+  buffer: AudioBuffer | null;
+  connect(destination: IAudioNode): void;
+  start(when?: number): void;
+  stop(when?: number): void;
+  addEventListener(type: "ended", listener: () => void): void;
+  removeEventListener(type: "ended", listener: () => void): void;
+}
+
+/** Minimal AudioNode (just the destination marker). */
+export interface IAudioNode {
+  connect(destination: IAudioNode): void;
+}
+
+/**
+ * Minimal AnalyserNode surface used by the VAD.
+ */
+export interface IAnalyserNode extends IAudioNode {
+  fftSize: number;
+  readonly frequencyBinCount: number;
+  getByteTimeDomainData(array: Uint8Array): void;
+  connect(destination: IAudioNode): void;
+}
+
+/**
+ * Full audio context used by VAD (needs createAnalyser + createMediaStreamSource).
+ */
+export interface IVADAudioContext extends IAudioContext {
+  readonly destination: IAudioNode;
+  createAnalyser(): IAnalyserNode;
+  createMediaStreamSource(stream: IMediaStream): IAudioNode;
+}
+
+/** Minimal MediaStream surface. */
+export interface IMediaStream {
+  getTracks(): Array<{ stop(): void }>;
+}
+
+/**
+ * getUserMedia function injectable interface.
+ * Production: `(constraints) => navigator.mediaDevices.getUserMedia(constraints)`
+ */
+export type GetUserMediaFn = (constraints: { audio: boolean }) => Promise<IMediaStream>;
+
+/**
+ * SpeechRecognition instance interface (Web Speech API subset).
+ */
+export interface ISpeechRecognition extends EventTarget {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  start(): void;
+  stop(): void;
+  abort(): void;
+}
+
+/** SpeechRecognitionEvent result item. */
+export interface ISpeechRecognitionResult {
+  readonly transcript: string;
+  readonly confidence: number;
+}
+
+/** SpeechRecognitionResultList entry. */
+export interface ISpeechRecognitionResultList {
+  readonly length: number;
+  item(index: number): { item(altIndex: number): ISpeechRecognitionResult; isFinal: boolean };
+}
+
+/** SpeechRecognitionEvent (subset). */
+export interface ISpeechRecognitionEvent extends Event {
+  readonly results: ISpeechRecognitionResultList;
+  readonly resultIndex: number;
+}
+
+/**
+ * Factory that creates a SpeechRecognition instance.
+ * Production: `() => new window.SpeechRecognition()` (or webkitSpeechRecognition).
+ */
+export type SpeechRecognitionFactory = () => ISpeechRecognition;
+
+/**
+ * TTS speak function injectable interface.
+ * Production: `(text) => { const u = new SpeechSynthesisUtterance(text); speechSynthesis.speak(u); return new Promise(...) }`
+ */
+export type SpeakFn = (text: string) => Promise<void>;

@@ -43,13 +43,13 @@ interface StoredCard {
   reps: number;
   lapses: number;
   state: number; // State enum value
-  last_review?: string;
+  last_review?: string | undefined;
   question: string;
   answer: string;
 }
 
 function cardToStored(card: Card, question: string, answer: string): StoredCard {
-  return {
+  const stored: StoredCard = {
     due: card.due.toISOString(),
     stability: card.stability,
     difficulty: card.difficulty,
@@ -59,14 +59,17 @@ function cardToStored(card: Card, question: string, answer: string): StoredCard 
     reps: card.reps,
     lapses: card.lapses,
     state: card.state,
-    last_review: card.last_review?.toISOString(),
     question,
     answer,
   };
+  if (card.last_review !== undefined) {
+    stored.last_review = card.last_review.toISOString();
+  }
+  return stored;
 }
 
 function storedToCard(s: StoredCard): Card {
-  return {
+  const card: Card = {
     due: new Date(s.due),
     stability: s.stability,
     difficulty: s.difficulty,
@@ -76,8 +79,11 @@ function storedToCard(s: StoredCard): Card {
     reps: s.reps,
     lapses: s.lapses,
     state: s.state,
-    last_review: s.last_review != null ? new Date(s.last_review) : undefined,
   };
+  if (s.last_review !== undefined) {
+    card.last_review = new Date(s.last_review);
+  }
+  return card;
 }
 
 // ---------------------------------------------------------------------------

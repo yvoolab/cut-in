@@ -5,12 +5,12 @@
 | Module | Responsibility |
 |---|---|
 | `audio-player` | Streams content chunks via Web Audio API; exposes play/pause/seek. |
-| `vad` | Voice-activity detection via `@ricky0123/vad-web` (Silero in a Worker); emits `speechstart` / `speechend` with the audio chunk. |
+| `vad` | Voice-activity detection via a native energy-based RMS/hangover algorithm using the Web Audio API `AnalyserNode`; emits `speechstart` / `speechend` on an `EventTarget`. Headphones-first: no echo-cancellation dependency. |
 | `asr` | Wraps Web Speech API (or a server endpoint fallback) to turn a speech chunk into a transcript string. |
 | `state-machine` | Pure finite-state machine (no I/O); owns all valid transitions; serialisable. |
 | `session-store` | Persists and restores state-machine snapshot + playback position to `localStorage`. |
 | `review-store` | FSRS scheduling: stores cards, computes due dates, returns next due item. |
-| `skeleton` | Orchestrator. Wires the above modules together; exposes the `AppAdapter` surface to apps. |
+| `skeleton` | Orchestrator. Wires the above modules together; exposes the `AppAdapter` surface to apps. Accepts an `eventBus?: EventTarget` option so tests can inject synthetic VAD events. |
 | `types` | Shared TypeScript interfaces only; no runtime code. |
 
 Apps live outside `skeleton/`. They depend on `skeleton`, never on each other.
@@ -72,6 +72,17 @@ interface AppAdapter {
 ```
 
 The `skeleton` factory accepts an `AppAdapter` and returns a `SkeletonController` with `start()`, `pause()`, `resume()`, and `dispose()`.
+
+## VAD — energy-based RMS with hangover (R2)
+
+No external library. Uses the Web Audio API `AnalyserNode` polled at `frameIntervalMs` (default 30 ms):
+
+1. Feed `getByteTimeDomainData()` into RMS: `√(Σ((sample−128)/128)² / N)`.
+2. If `rms ≥ speechThreshold` (default 0.01) → frame is loud; reset hangover counter and emit `speechstart` if not already active.
+3. While in speech but `rms < threshold`: decrement hangover counter (default 12 frames ≈ 360 ms).
+4. When hangover reaches 0 → emit `speechend`.
+
+Headphones-first: no loudspeaker echo to cancel, so a simple amplitude threshold is sufficient. The mic stream is never stored — it flows only through the `AnalyserNode` and is never routed to the audio destination.
 
 ## FSRS review store (R5)
 
