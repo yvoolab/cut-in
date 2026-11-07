@@ -552,4 +552,33 @@ describe("skeleton orchestrator — regressions", () => {
     expect(speak.spoken).toContain("more");
     c.dispose();
   });
+
+  it("contentChanged drops the interrupted chunk instead of replaying it", async () => {
+    const bus = new EventTarget();
+    const src = makeListSource([{ text: "a" }, { text: "b" }]);
+    const g = makeGatedSpeak("a");
+    const drill: DrillHandler = { async handle() { return { responseText: "ok", contentChanged: true }; } };
+    const c = createSkeleton(baseOptions(bus, { content: src, drill }, g.fn, "hi"));
+    await c.start();
+    bus.dispatchEvent(new CustomEvent("speechstart"));
+    g.release();
+    bus.dispatchEvent(new CustomEvent("speechend"));
+    await flushMicrotasks(40);
+    expect(g.spoken).toEqual(["a", "ok", "b"]);
+    c.dispose();
+  });
+
+  it("a text chunk with pauseMs waits before the next chunk", async () => {
+    const bus = new EventTarget();
+    const src = makeListSource([{ text: "q", pauseMs: 600 }, { text: "next" }]);
+    const speak = makeSpeak();
+    const c = createSkeleton(baseOptions(bus, { content: src, drill: makeDrillHandler() }, speak, null));
+    await c.start();
+    await flushMicrotasks(5);
+    expect(speak.spoken).toEqual(["q"]);
+    await new Promise((r) => setTimeout(r, 700));
+    await flushMicrotasks(5);
+    expect(speak.spoken).toEqual(["q", "next"]);
+    c.dispose();
+  });
 });

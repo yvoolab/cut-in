@@ -218,6 +218,7 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
       if (myTurn !== turn) return;
       responseText = result.responseText;
       for (const item of result.reviewItems ?? []) reviewStore.upsert(item);
+      if (result.contentChanged === true) player.dropCurrent();
       if (review != null) rate(review.id, result.grade ?? Rating.Good);
     } catch {
       responseText = "";

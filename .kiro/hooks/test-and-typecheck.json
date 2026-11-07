@@ -1,0 +1,20 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Test after every file write",
+      "description": "Runs the whole vitest suite (skeleton + apps) whenever the agent writes a file, so a broken property test shows up immediately.",
+      "trigger": "PostToolUse",
+      "matcher": "fs_write",
+      "action": { "type": "command", "command": "npm test --silent > .kiro/hooks/last-test.log 2>&1" },
+      "timeout": 120
+    },
+    {
+      "name": "Typecheck when the agent stops",
+      "description": "Strict tsc over skeleton and apps at the end of each agent turn.",
+      "trigger": "Stop",
+      "action": { "type": "command", "command": "npm run -s typecheck > .kiro/hooks/last-typecheck.log 2>&1" },
+      "timeout": 120
+    }
+  ]
+}

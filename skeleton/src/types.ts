@@ -29,6 +29,8 @@ export type SkeletonEvent =
 /** Text to be read aloud with the injected TTS (e.g. the user's own notes). */
 export interface TextChunk {
   text: string;
+  /** Silence to wait after speaking before the chunk counts as ended. */
+  pauseMs?: number;
 }
 
 /** A chunk of content: an audio URL, a decoded AudioBuffer, or text for TTS. */
@@ -58,6 +60,11 @@ export interface DrillResult {
    * (1 Again · 2 Hard · 3 Good · 4 Easy). Defaults to 3.
    */
   grade?: 1 | 2 | 3 | 4;
+  /**
+   * The handler moved the content source (e.g. a story branch). The
+   * interrupted chunk is dropped instead of replayed.
+   */
+  contentChanged?: boolean;
 }
 
 /** Extra context for a drill turn. */

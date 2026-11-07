@@ -118,6 +118,11 @@ export class AudioPlayer {
     await this._playNext();
   }
 
+  /** Forget the interrupted chunk so resume() moves on to the next one. */
+  dropCurrent(): void {
+    this._current = null;
+  }
+
   /**
    * Stop everything and release resources.
    */
@@ -152,8 +157,10 @@ export class AudioPlayer {
 
     if (typeof chunk === "object" && "text" in chunk) {
       // Don't block the caller on TTS (start() must return while speaking).
+      const pauseMs = chunk.pauseMs ?? 0;
       void (this._speakText?.(chunk.text) ?? Promise.resolve())
         .catch(() => undefined)
+        .then(() => (pauseMs > 0 && token === this._token ? new Promise((r) => setTimeout(r, pauseMs)) : undefined))
         .then(() => { if (token === this._token) this._chunkDone(); });
       return;
     }
