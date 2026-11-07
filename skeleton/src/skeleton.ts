@@ -118,7 +118,7 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     getUserMedia,
     eventTarget: bus,
     speechThreshold: 0.01,
-    hangoverFrames: 12,
+    hangoverFrames: 30, // 900 ms — covers natural sentence pauses (0.4–0.6 s)
     frameIntervalMs: 30,
   });
 

@@ -47,7 +47,7 @@ export interface VADOptions {
 
   /** RMS amplitude (0–1) above which a frame is considered speech.  Default: 0.01 */
   speechThreshold?: number;
-  /** Number of consecutive silent frames before "speechend" fires. Default: 12 */
+  /** Number of consecutive silent frames before "speechend" fires. Default: 30 */
   hangoverFrames?: number;
   /** Polling interval in ms. Default: 30 */
   frameIntervalMs?: number;
@@ -84,7 +84,7 @@ export class VAD {
     this._events = options.eventTarget;
 
     this._speechThreshold = options.speechThreshold ?? 0.01;
-    this._hangoverFrames = options.hangoverFrames ?? 12;
+    this._hangoverFrames = options.hangoverFrames ?? 30;
     this._frameIntervalMs = options.frameIntervalMs ?? 30;
     this._fftSize = options.fftSize ?? 2048;
   }
