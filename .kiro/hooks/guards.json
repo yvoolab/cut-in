@@ -1,0 +1,20 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Block secrets in writes",
+      "description": "Scans every string field of a fs_write payload for Anthropic API keys, PEM private keys, and COACH_TOKEN credentials; blocks the write (exit 2) if any pattern matches.",
+      "trigger": "PreToolUse",
+      "matcher": "fs_write",
+      "action": { "type": "command", "command": "node .kiro/hooks/block-secrets.mjs" },
+      "timeout": 10
+    },
+    {
+      "name": "Repo status at session start",
+      "description": "Injects the current git branch, short status, and the last 5 lines of the test log into the agent context at the beginning of every session.",
+      "trigger": "SessionStart",
+      "action": { "type": "command", "command": "node .kiro/hooks/session-context.mjs" },
+      "timeout": 10
+    }
+  ]
+}
