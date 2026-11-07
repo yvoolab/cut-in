@@ -52,6 +52,10 @@ export interface SkeletonOptions {
   cancelSpeech?: () => void;
   /** How long to wait for an answer to a review prompt. Default: 8000 ms */
   reviewTimeoutMs?: number;
+  /** Called after every state change (for a UI state label). */
+  onStateChange?: (state: AppState) => void;
+  /** Called with what the user said and what the coach said back. */
+  onTranscript?: (who: "you" | "coach", text: string) => void;
 
   // ---- Optional overrides ----
   /** ASR fallback base URL (e.g. "https://my-server.com"). */
@@ -88,6 +92,8 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     speak,
     cancelSpeech,
     reviewTimeoutMs = 8000,
+    onStateChange,
+    onTranscript,
     asrFallbackBaseUrl,
     lang = "en-US",
     sessionStorage,
@@ -139,6 +145,7 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
   function send(event: Parameters<typeof transition>[1]): void {
     try {
       state = transition(state, event);
+      onStateChange?.(state);
     } catch {
       // Illegal transition — ignore defensively.
     }
@@ -201,6 +208,7 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
       return;
     }
 
+    onTranscript?.("you", utterance);
     let responseText = "";
     try {
       const result = await adapter.drill.handle(
@@ -216,6 +224,7 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     }
 
     if (responseText.length > 0) {
+      onTranscript?.("coach", responseText);
       await speak(responseText).catch(() => undefined);
     }
     // The user may have barged in while we were speaking.
@@ -239,6 +248,7 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     player.pause();
     send("review_due");
     const myTurn = ++turn;
+    onTranscript?.("coach", due.question);
     await speak(due.question).catch(() => undefined);
     if (myTurn !== turn || state !== "DRILL") return;
     // Wait for the user's answer (speechstart → LISTEN → speechend → DRILL).

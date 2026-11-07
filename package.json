@@ -1,0 +1,17 @@
+{
+  "name": "radio-coach",
+  "private": true,
+  "type": "module",
+  "workspaces": ["skeleton"],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p skeleton && tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "npm run build && node server.mjs"
+  },
+  "devDependencies": {
+    "fast-check": "4.10.2",
+    "typescript": "6.0.3",
+    "vitest": "5.0.5"
+  }
+}

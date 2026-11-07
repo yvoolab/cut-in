@@ -1,0 +1,123 @@
+import { describe, it, expect } from "vitest";
+import { parseNotes, extractFact } from "../notes.js";
+import { gradeAnswer } from "../grade.js";
+import { buildFeedback } from "../feedback.js";
+import { CoachContentSource } from "../content.js";
+import { CoachDrillHandler, askCoach } from "../drill.js";
+import { SAMPLE_PACKS, type Pack } from "../packs.js";
+
+const revise = SAMPLE_PACKS.find((p) => p.mode === "revise")!;
+const interview = SAMPLE_PACKS.find((p) => p.mode === "interview")!;
+
+function okFetch(text: string): typeof fetch {
+  return (async () => new Response(JSON.stringify({ text }), { status: 200 })) as typeof fetch;
+}
+const downFetch = (async () => new Response("", { status: 503 })) as typeof fetch;
+const hangFetch = ((_u: unknown, init?: RequestInit) =>
+  new Promise((_r, rej) => init?.signal?.addEventListener("abort", () => rej(new Error("aborted"))))) as typeof fetch;
+
+describe("notes → pack (C2)", () => {
+  it("extracts the three fact shapes", () => {
+    expect(extractFact("Mitochondria: the powerhouse of the cell")).toEqual({ q: "What is Mitochondria?", a: "the powerhouse of the cell" });
+    expect(extractFact("RAM - short-term memory")).toEqual({ q: "What is RAM?", a: "short-term memory" });
+    expect(extractFact("Photosynthesis is how plants make sugar from light.")).toEqual({
+      q: "What is Photosynthesis?",
+      a: "how plants make sugar from light",
+    });
+    expect(extractFact("We met on Tuesday and talked for hours.")).toBeNull();
+  });
+
+  it("splits blocks into short segments and keeps facts with their segment", () => {
+    const pack = parseNotes("One. Two. Three.\n\nTCP: reliable ordered delivery\nWe use it everywhere.", 1);
+    expect(pack.mode).toBe("revise");
+    expect(pack.segments.map((s) => s.text)).toEqual(["One. Two.", "Three.", "TCP: reliable ordered delivery We use it everywhere."]);
+    expect(pack.segments[2]!.facts).toEqual([{ q: "What is TCP?", a: "reliable ordered delivery" }]);
+    expect(pack.segments[0]!.facts).toBeUndefined();
+  });
+});
+
+describe("grading (C4)", () => {
+  it("grades by keyword recall, ignoring case and punctuation", () => {
+    expect(gradeAnswer("Not found!", "not found")).toBe(4);
+    expect(gradeAnswer("it means the SERVER failed", "the server failed")).toBe(4);
+    expect(gradeAnswer("unauthorized", "unauthorized, you must log in")).toBe(3);
+    expect(gradeAnswer("no idea", "too many requests")).toBe(1);
+  });
+});
+
+describe("interview feedback (C5)", () => {
+  it("asks for more on a short answer", () => {
+    expect(buildFeedback("I worked hard.")).toMatch(/say more/);
+  });
+  it("praises a concrete result and flags missing structure / fillers", () => {
+    const good = "In my last job the release was late, so I decided to cut scope and we shipped two days early, which saved 20 percent of the budget.";
+    expect(buildFeedback(good)).toMatch(/concrete result/);
+    const vague = "Um I basically um like helped the team a lot with things and um like it went well in general I think overall yes.";
+    expect(buildFeedback(vague)).toMatch(/Add a concrete result/);
+    expect(buildFeedback(vague)).toMatch(/filler/);
+  });
+});
+
+describe("content source (C3)", () => {
+  it("yields text chunks, then null; resumes at the segment that was playing", async () => {
+    const src = new CoachContentSource(revise);
+    expect(await src.next()).toEqual({ text: revise.segments[0]!.text });
+    await src.next();
+    const snap = src.snapshot();
+    const again = new CoachContentSource(revise);
+    await again.seek(snap);
+    expect(again.currentIndex()).toBe(0);
+    expect(await again.next()).toEqual({ text: revise.segments[1]!.text });
+    for (let i = 2; i < revise.segments.length; i++) await again.next();
+    expect(await again.next()).toBeNull();
+  });
+});
+
+describe("drill handler (C4–C6)", () => {
+  async function at(pack: Pack, n: number, fetchFn: typeof fetch | undefined) {
+    const src = new CoachContentSource(pack);
+    for (let i = 0; i <= n; i++) await src.next();
+    return new CoachDrillHandler(src, fetchFn);
+  }
+
+  it("revise: barge-in turns the segment's facts into review cards", async () => {
+    const d = await at(revise, 2, downFetch);
+    const r = await d.handle("got it");
+    expect(r.reviewItems?.map((i) => i.answer)).toEqual(revise.segments[2]!.facts!.map((f) => f.a));
+    expect(r.responseText).toMatch(/questions coming up/);
+  });
+
+  it("revise: grades a review answer and says the answer when wrong", async () => {
+    const d = await at(revise, 0, downFetch);
+    const review = { id: "x", question: "What does status 404 mean?", answer: "not found" };
+    expect(await d.handle("not found", { review })).toEqual({ responseText: "Correct.", grade: 4 });
+    const wrong = await d.handle("server error", { review });
+    expect(wrong.grade).toBe(1);
+    expect(wrong.responseText).toContain("not found");
+  });
+
+  it("repeat replays the current segment", async () => {
+    const d = await at(revise, 1, downFetch);
+    expect((await d.handle("can you repeat that")).responseText).toBe(revise.segments[1]!.text);
+  });
+
+  it("revise: questions go to /api/coach when it answers", async () => {
+    const d = await at(revise, 1, okFetch("Because the page does not exist."));
+    expect((await d.handle("why would a page be missing?")).responseText).toBe("Because the page does not exist.");
+  });
+
+  it("interview: online feedback, offline fallback, question comes back as a card", async () => {
+    const online = await at(interview, 0, okFetch("Strong answer. Quantify the deadline."));
+    const r1 = await online.handle("I planned the work and we delivered on time.");
+    expect(r1.responseText).toBe("Strong answer. Quantify the deadline.");
+    expect(r1.reviewItems).toEqual([{ id: "behavioural:q0", question: interview.segments[0]!.text, answer: "" }]);
+
+    const offline = await at(interview, 0, downFetch);
+    expect((await offline.handle("I worked hard.")).responseText).toMatch(/say more/);
+  });
+
+  it("askCoach gives up after the timeout", async () => {
+    expect(await askCoach(hangFetch, { mode: "feedback", utterance: "x", context: "y" }, 20)).toBeNull();
+    expect(await askCoach(undefined, { mode: "feedback", utterance: "x", context: "y" })).toBeNull();
+  });
+});
