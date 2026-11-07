@@ -1,5 +1,6 @@
 // Stdlib-only dev server: static files + optional Claude-backed /api/coach.
 // Usage: npm start   (set ANTHROPIC_API_KEY to enable LLM feedback; the key never reaches the browser)
+//        alternatively set COACH_PROXY_URL + COACH_TOKEN to go through a proxy that holds the key
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, posix } from "node:path";
@@ -25,10 +26,31 @@ const SYSTEM = {
     "You are a concise study coach. Answer the user's question using the study material given as context. At most two short spoken sentences. No markdown.",
 };
 
-/** Returns the coach's reply, or null (no key, bad input, upstream failure). */
-export async function coach(body, fetchFn = fetch, key = process.env.ANTHROPIC_API_KEY) {
+/** Returns the coach's reply, or null (no key/proxy, bad input, upstream failure). */
+export async function coach(
+  body,
+  fetchFn = fetch,
+  key = process.env.ANTHROPIC_API_KEY,
+  proxy = { url: process.env.COACH_PROXY_URL, token: process.env.COACH_TOKEN },
+) {
   const { mode, utterance, context } = body ?? {};
-  if (!key || !Object.hasOwn(SYSTEM, mode) || typeof utterance !== "string" || typeof context !== "string") return null;
+  if (!Object.hasOwn(SYSTEM, mode) || typeof utterance !== "string" || typeof context !== "string") return null;
+
+  if (proxy?.url && proxy?.token) {
+    const base = proxy.url.replace(/\/+$/, "");
+    const res = await fetchFn(`${base}/v1/coach`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "authorization": `Bearer ${proxy.token}` },
+      body: JSON.stringify({ mode, utterance: utterance.slice(0, 2000), context: context.slice(0, 2000) }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return typeof data.text === "string" ? data.text : null;
+  }
+
+  if (!key) return null;
+
   const res = await fetchFn("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
@@ -85,7 +107,7 @@ export const server = createServer(async (req, res) => {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   server.listen(PORT, "127.0.0.1", () => {
-    const llm = process.env.ANTHROPIC_API_KEY ? "on" : "off (offline rules)";
+    const llm = (process.env.COACH_PROXY_URL && process.env.COACH_TOKEN) ? "proxy" : process.env.ANTHROPIC_API_KEY ? "on" : "off (offline rules)";
     console.log(`Radio Coach on http://localhost:${PORT}  LLM: ${llm}`);
   });
 }

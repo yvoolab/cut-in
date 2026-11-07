@@ -22,7 +22,7 @@ npm start         # builds to dist/ and serves http://localhost:8787
 
 Coach: http://localhost:8787/apps/coach/ · Storybook: http://localhost:8787/apps/storybook/
 
-Works offline by default (rule-based grading and feedback). Set `ANTHROPIC_API_KEY` before `npm start` to let the server's `/api/coach` give LLM feedback; the key stays on the server.
+Works offline by default (rule-based grading and feedback). Set `ANTHROPIC_API_KEY` before `npm start` to let the server's `/api/coach` give LLM feedback; the key stays on the server. Alternatively, set `COACH_PROXY_URL` and `COACH_TOKEN` to go through a proxy that holds the key; neither value is ever committed or sent to the browser.
 
 ## Audio setup
 

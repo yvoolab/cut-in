@@ -2,7 +2,12 @@ import { describe, it, expect } from "vitest";
 
 type ServerModule = {
   resolvePath(p: string): string | null;
-  coach(body: unknown, fetchFn: typeof fetch, key: string | undefined): Promise<string | null>;
+  coach(
+    body: unknown,
+    fetchFn: typeof fetch,
+    key: string | undefined,
+    proxy?: { url?: string; token?: string },
+  ): Promise<string | null>;
 };
 const SERVER: string = "../../../../server.mjs";
 const m = (await import(SERVER)) as ServerModule;
@@ -26,11 +31,74 @@ describe("server.mjs", () => {
       return new Response(JSON.stringify({ content: [{ type: "text", text: "Nice." }] }), { status: 200 });
     }) as unknown as typeof fetch;
     const body = { mode: "feedback", utterance: "I did it", context: "Q?" };
-    expect(await m.coach(body, stub, undefined)).toBeNull();
-    expect(await m.coach({ ...body, mode: "toString" }, stub, "k")).toBeNull();
-    expect(await m.coach(body, stub, "k")).toBe("Nice.");
+    expect(await m.coach(body, stub, undefined, {})).toBeNull();
+    expect(await m.coach({ ...body, mode: "toString" }, stub, "k", {})).toBeNull();
+    expect(await m.coach(body, stub, "k", {})).toBe("Nice.");
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe("https://api.anthropic.com/v1/messages");
     expect(calls[0]!.headers["x-api-key"]).toBe("k");
+  });
+
+  it("coach(): proxy set → calls proxy URL (trimming trailing slash), correct headers, no system prompt, returns text", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const stub = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ text: "Proxy reply." }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const body = { mode: "feedback", utterance: "Hello", context: "Some context" };
+    // trailing slash on url should be trimmed
+    const result = await m.coach(body, stub, "also-has-key", { url: "https://p.example/", token: "t" });
+    expect(result).toBe("Proxy reply.");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe("https://p.example/v1/coach");
+    const headers = calls[0]!.init.headers as Record<string, string>;
+    expect(headers["authorization"]).toBe("Bearer t");
+    expect(headers["x-api-key"]).toBeUndefined();
+    const sent = JSON.parse(calls[0]!.init.body as string);
+    expect(sent.mode).toBe("feedback");
+    expect(sent.utterance).toBe("Hello");
+    expect(sent.context).toBe("Some context");
+    // proxy holds system prompts — no system text in the request body
+    expect(sent.system).toBeUndefined();
+  });
+
+  it("coach(): proxy wins even when key is also set", async () => {
+    const calls: Array<string> = [];
+    const stub = (async (url: string, _init: RequestInit) => {
+      calls.push(url);
+      return new Response(JSON.stringify({ text: "Proxy." }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const body = { mode: "question", utterance: "What?", context: "Material." };
+    const result = await m.coach(body, stub, "real-key", { url: "https://p.example", token: "t" });
+    expect(result).toBe("Proxy.");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toBe("https://p.example/v1/coach");
+  });
+
+  it("coach(): proxy non-ok → null; proxy returns no text → null; url without token → falls back to key", async () => {
+    const body = { mode: "feedback", utterance: "Hi", context: "ctx" };
+
+    // non-ok response from proxy → null
+    const stubNonOk = (async (_url: string, _init: RequestInit) => {
+      return new Response("", { status: 502 });
+    }) as unknown as typeof fetch;
+    expect(await m.coach(body, stubNonOk, "k", { url: "https://p.example", token: "t" })).toBeNull();
+
+    // proxy returns ok but body has no text field → null
+    const stubNoText = (async (_url: string, _init: RequestInit) => {
+      return new Response(JSON.stringify({}), { status: 200 });
+    }) as unknown as typeof fetch;
+    expect(await m.coach(body, stubNoText, "k", { url: "https://p.example", token: "t" })).toBeNull();
+
+    // url set but no token → proxy branch skipped, falls back to key
+    const calls: Array<string> = [];
+    const stubKey = (async (url: string, _init: RequestInit) => {
+      calls.push(url);
+      return new Response(JSON.stringify({ content: [{ type: "text", text: "Direct." }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const result = await m.coach(body, stubKey, "k", { url: "https://p.example" });
+    expect(result).toBe("Direct.");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toBe("https://api.anthropic.com/v1/messages");
   });
 });
