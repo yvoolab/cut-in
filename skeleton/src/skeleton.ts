@@ -136,7 +136,14 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
   let state: AppState = "IDLE";
   /** Bumped whenever a new turn starts; stale async continuations bail out. */
   let turn = 0;
-  /** Transcript of the current LISTEN turn; recognition starts at speechstart. */
+  /**
+   * Transcript of the current LISTEN turn.
+   *
+   * T-T5: may be non-null before speechstart fires when afterChunkEnded starts
+   * early recognition right after the review question TTS finishes.  The
+   * speechstart handler reuses this promise instead of spawning a second one.
+   * Self-nulls if it resolves to "" (browser silence auto-end, case a).
+   */
   let transcript: Promise<string> | null = null;
   /** Review card the user is currently being asked about. */
   let pendingReview: ReviewItem | null = null;
@@ -164,6 +171,25 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     }
   }
 
+  /**
+   * T-T5: start ASR and self-null if it resolves to "" (browser auto-end).
+   *
+   * When the early recognition fires because the review question TTS just
+   * finished, the browser may end it after ~8 s of silence with an empty
+   * result.  In that case the promise should clear itself so the speechstart
+   * handler knows to start a fresh one rather than reuse the stale empty one.
+   */
+  function startEarlyTranscript(): void {
+    const p = asr.transcribe().catch(() => "");
+    transcript = p;
+    // Case (a): if this promise settles to "" while it is still the active
+    // transcript (i.e., no speechstart claimed it yet), clear it so that
+    // the next speechstart will start a brand-new recognition.
+    void p.then((t) => {
+      if (transcript === p && t === "") transcript = null;
+    });
+  }
+
   // The VAD stays active in PLAY, LISTEN and DRILL (it must keep running to
   // detect the end of speech); it is only off while PAUSED / IDLE.
 
@@ -179,8 +205,14 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     }
     send("speech_start");
     turn++;
-    // Start recognising now, while the user is still talking.
-    transcript = asr.transcribe().catch(() => "");
+    // T-T5: if afterChunkEnded already started early recognition after the
+    // review question finished, reuse that promise — don't spawn a second one.
+    // Case (a): if the early recognition already ended on its own (browser
+    // silence timeout ~8 s → resolved to ""), startEarlyTranscript self-nulled
+    // transcript, so we fall through and start a fresh one here.
+    if (transcript == null) {
+      transcript = asr.transcribe().catch(() => "");
+    }
   });
 
   // ---- VAD → DRILL ----
@@ -256,9 +288,20 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     onTranscript?.("coach", due.question);
     await speak(due.question).catch(() => undefined);
     if (myTurn !== turn || state !== "DRILL") return;
+    // T-T5: start recognition immediately after the question TTS finishes so
+    // the first words of a short or fast answer are not lost to ASR startup
+    // latency.  The speechstart handler will reuse this promise if it is still
+    // pending when the user starts speaking.
+    // Case (a): handled by startEarlyTranscript — self-nulls on empty resolve.
+    // Case (b): review timer fires with no answer — abort this early recognition,
+    //             clear transcript, rate Again and finishTurn (see timeout below).
+    startEarlyTranscript();
     // Wait for the user's answer (speechstart → LISTEN → speechend → DRILL).
     reviewTimer = setTimeout(() => {
       if (myTurn !== turn || state !== "DRILL") return;
+      // Case (b): abort the early recognition so the slot is clean.
+      asr.abort();
+      transcript = null;
       pendingReview = null;
       rate(due.id, Rating.Again);
       finishTurn();

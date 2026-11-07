@@ -39,5 +39,6 @@ _Test: `skeleton/src/__tests__/integration.test.ts`_
 
 ## Early recognition start for review questions
 
-**T-T5** — [ ] Modify `afterChunkEnded` in `skeleton.ts`: after `speak(due.question)` resolves (the question TTS is done) and the state is still `DRILL` (no barge-in yet), start `transcript = asr.transcribe().catch(() => "")` immediately. In the `speechstart` handler, when `transcript` is already non-null (early start is running), skip the `asr.transcribe()` call and only increment `turn`. Add a vitest test: trigger a review turn, await the gated question speak, assert `transcript` is non-null before any `speechstart` event.
+**T-T5** — [x] Modify `afterChunkEnded` in `skeleton.ts`: after `speak(due.question)` resolves and the state is still `DRILL`, call `startEarlyTranscript()` which starts `asr.transcribe()` and self-nulls the promise if it resolves to `""` (browser ~8 s silence auto-end, case a). In the `speechstart` handler, when `transcript` is already non-null (early start is running), skip the `asr.transcribe()` call and only increment `turn`. In the review timeout (case b), call `asr.abort()` and clear `transcript` before rating Again. Case (c) barge-in during PLAY is unchanged.
 _Req: T4, T5_
+_Test: `skeleton/src/__tests__/early-asr.test.ts`_
