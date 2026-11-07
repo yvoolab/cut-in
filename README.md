@@ -8,9 +8,9 @@ Kiroween 2026 · Skeleton Crew. One skeleton, two apps:
 |---|---|
 | `skeleton/` | Shared core: ambient audio stream · barge-in state machine (play ↔ listen ↔ drill) · resumable session · FSRS review store |
 | `apps/coach/` | Adult coach: interview rehearsal, exam revision from your own notes (swappable packs) |
-| `apps/storybook/` | Kids interactive storybook: a story plays; the child speaks and the plot changes |
+| `apps/storybook/` | Kids interactive storybook: a story plays; the child says what should happen and the plot branches (offline) |
 
-Built with Kiro: specs in `.kiro/specs/`, steering per app in `.kiro/steering/`, hooks in `.kiro/hooks/`.
+Built with Kiro: specs in `.kiro/specs/`, steering per app in `.kiro/steering/`, hooks in `.kiro/hooks/` — see [KIRO.md](KIRO.md).
 
 ## Run it
 
@@ -19,6 +19,8 @@ npm install --ignore-scripts
 npm test          # vitest: skeleton + apps
 npm start         # builds to dist/ and serves http://localhost:8787
 ```
+
+Coach: http://localhost:8787/apps/coach/ · Storybook: http://localhost:8787/apps/storybook/
 
 Works offline by default (rule-based grading and feedback). Set `ANTHROPIC_API_KEY` before `npm start` to let the server's `/api/coach` give LLM feedback; the key stays on the server.
 
@@ -29,7 +31,8 @@ Headphones first: audio goes to the ears, the mic hears only you, so no echo pro
 ## Privacy (kids app)
 
 - No real children's voices or data are used in the demo.
-- Speech is transcribed and discarded; no audio is stored.
+- Speech is transcribed and discarded; no audio is stored. The app keeps only the story position; an end-to-end test proves no utterance reaches storage.
+- Recognition uses the browser's built-in speech service (in Chrome this is processed by Google's servers); the app itself makes no network calls.
 - Parent mode gates settings and content choice.
 
 ## License

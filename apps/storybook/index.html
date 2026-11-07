@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radio Storybook</title>
+<script type="importmap">{ "imports": { "ts-fsrs": "/node_modules/ts-fsrs/dist/index.mjs" } }</script>
+<style>
+  :root { --bg: #fdf8f0; --fg: #2b2118; --muted: #7a6a58; --accent: #d9480f; --card: #fffdf8; --line: #eadfce; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1610; --fg: #f3e9da; --muted: #a8977f; --accent: #ff8a3d; --card: #261f17; --line: #3a3024; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 18px/1.5 system-ui, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 28px 16px; text-align: center; }
+  h1 { margin: 0 0 6px; font-size: 1.8rem; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  button, input, select { font: inherit; color: inherit; }
+  button { padding: 12px 20px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+  #start { background: var(--accent); border-color: var(--accent); color: #fff; font-size: 1.2rem; padding: 16px 32px; }
+  #talk { touch-action: none; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin: 16px 0; }
+  #state { min-height: 1.5em; font-weight: 600; color: var(--accent); }
+  #said { min-height: 1.5em; color: var(--muted); }
+  .parent { margin-top: 40px; padding-top: 16px; border-top: 1px dashed var(--line); font-size: .9rem; }
+  .parent button { padding: 6px 14px; }
+  #gate, #parent-panel { margin-top: 12px; }
+  input, select { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); }
+  input { width: 6em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Radio Storybook</h1>
+  <p class="sub">A story plays. Say what should happen, and the story changes.</p>
+  <div class="row">
+    <button id="start">Start the story</button>
+  </div>
+  <div class="row">
+    <button id="pause">Pause</button>
+    <button id="talk" title="Hold while you speak">Hold to talk</button>
+  </div>
+  <p id="state" aria-live="polite"></p>
+  <p id="said" aria-live="polite"></p>
+
+  <div class="parent">
+    <button id="parent">Parents</button>
+    <form id="gate" hidden>
+      <label><span id="gate-q"></span> <input id="gate-a" inputmode="numeric" autocomplete="off" aria-label="Answer"></label>
+      <button type="submit">OK</button>
+    </form>
+    <div id="parent-panel" hidden>
+      <label>Story <select id="story" aria-label="Story"></select></label>
+      <button id="over">Start over</button>
+      <p>Nothing your child says is saved: speech is turned into text by the browser, used once to pick the next scene, then thrown away. Only the story position is kept on this device.</p>
+    </div>
+  </div>
+</main>
+<script type="module" src="/dist/apps/storybook/src/main.js"></script>
+</body>
+</html>
