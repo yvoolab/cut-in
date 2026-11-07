@@ -458,9 +458,12 @@ describe("skeleton orchestrator — regressions", () => {
     const bus = new EventTarget();
     const src = makeListSource([{}, {}, {}] as AudioBuffer[]);
     const speak = makeSpeak();
-    const c = createSkeleton(baseOptions(bus, { content: src, drill: makeDrillHandler() }, speak, null));
+    const opts = baseOptions(bus, { content: src, drill: makeDrillHandler() }, speak, null);
+    const c = createSkeleton(opts);
     await c.start();
     await flushMicrotasks(30);
+    // Listen-only: position is saved as chunks end.
+    expect(JSON.parse(opts.sessionStorage.getItem("skeleton:session")!).position).toBeGreaterThan(0);
     // 3 chunks + 1 call that returns null (exhausted); no chunk skipped.
     expect(src.nextCalls).toBe(4);
     c.dispose();
@@ -579,6 +582,41 @@ describe("skeleton orchestrator — regressions", () => {
     await new Promise((r) => setTimeout(r, 700));
     await flushMicrotasks(5);
     expect(speak.spoken).toEqual(["q", "next"]);
+    c.dispose();
+  });
+
+  it("an answer given before the review question finishes still counts as the answer", async () => {
+    const bus = new EventTarget();
+    const src = makeListSource([{ text: "lesson" }, { text: "more" }]);
+    const spoken: string[] = [];
+    let releaseQ = () => {};
+    let heldLesson = false;
+    const speak = async (t: string) => {
+      spoken.push(t);
+      if (t === "lesson" && !heldLesson) { heldLesson = true; await new Promise<void>((r) => { releaseLesson = r; }); }
+      if (t === "What is X?") await new Promise<void>((r) => { releaseQ = r; });
+    };
+    let releaseLesson = () => {};
+    const seen: Array<string | undefined> = [];
+    const drill: DrillHandler = {
+      async handle(_u, ctx) {
+        seen.push(ctx?.review?.id);
+        return ctx?.review ? { responseText: "Correct.", grade: 4 } : { responseText: "Noted.", reviewItems: [{ id: "q1", question: "What is X?", answer: "Y" }] };
+      },
+    };
+    const c = createSkeleton(baseOptions(bus, { content: src, drill }, speak, "Y"));
+    await c.start();
+    bus.dispatchEvent(new CustomEvent("speechstart"));
+    releaseLesson();
+    bus.dispatchEvent(new CustomEvent("speechend"));
+    await flushMicrotasks(30);
+    expect(spoken).toContain("What is X?");
+    // Barge in while the question is still being read.
+    bus.dispatchEvent(new CustomEvent("speechstart"));
+    releaseQ();
+    bus.dispatchEvent(new CustomEvent("speechend"));
+    await flushMicrotasks(30);
+    expect(seen).toEqual([undefined, "q1"]);
     c.dispose();
   });
 });

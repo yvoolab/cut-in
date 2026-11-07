@@ -192,7 +192,9 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
 
   // ---- Chunk ended → review prompt or next chunk ----
   bus.addEventListener("chunk-ended", () => {
-    if (state === "PLAY") void afterChunkEnded();
+    if (state !== "PLAY") return;
+    saveSession(); // listen-only users keep their place too
+    void afterChunkEnded();
   });
 
   async function handleDrillTurn(myTurn: number): Promise<void> {
@@ -249,11 +251,12 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     player.pause();
     send("review_due");
     const myTurn = ++turn;
+    // Set before speaking: the user may answer before the question ends.
+    pendingReview = { id: due.id, question: due.question, answer: due.answer };
     onTranscript?.("coach", due.question);
     await speak(due.question).catch(() => undefined);
     if (myTurn !== turn || state !== "DRILL") return;
     // Wait for the user's answer (speechstart → LISTEN → speechend → DRILL).
-    pendingReview = { id: due.id, question: due.question, answer: due.answer };
     reviewTimer = setTimeout(() => {
       if (myTurn !== turn || state !== "DRILL") return;
       pendingReview = null;

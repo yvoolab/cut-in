@@ -32,7 +32,7 @@ Headphones first: audio goes to the ears, the mic hears only you, so no echo pro
 
 - No real children's voices or data are used in the demo.
 - Speech is transcribed and discarded; no audio is stored. The app keeps only the story position; an end-to-end test proves no utterance reaches storage.
-- Recognition uses the browser's built-in speech service (in Chrome this is processed by Google's servers); the app itself makes no network calls.
+- Recognition uses the browser's built-in speech service, which may be processed by the browser vendor's servers; the app itself makes no network calls.
 - Parent mode gates settings and content choice.
 
 ## License
