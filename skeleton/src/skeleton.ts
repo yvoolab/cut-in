@@ -13,11 +13,12 @@ import { VAD } from "./vad.js";
 import { ASR } from "./asr.js";
 import { transition } from "./state-machine.js";
 import { SessionStore } from "./session-store.js";
-import { ReviewStore } from "./review-store.js";
+import { ReviewStore, Rating } from "./review-store.js";
 
 import type {
   AppAdapter,
   AppState,
+  ReviewItem,
   SkeletonController,
   IAudioContext,
   IAudioNode,
@@ -47,6 +48,10 @@ export interface SkeletonOptions {
   speechRecognitionFactory: SpeechRecognitionFactory | null;
   /** Production: wraps `new SpeechSynthesisUtterance` + `speechSynthesis.speak` */
   speak: SpeakFn;
+  /** Production: `() => speechSynthesis.cancel()` — used for barge-in. */
+  cancelSpeech?: () => void;
+  /** How long to wait for an answer to a review prompt. Default: 8000 ms */
+  reviewTimeoutMs?: number;
 
   // ---- Optional overrides ----
   /** ASR fallback base URL (e.g. "https://my-server.com"). */
@@ -81,6 +86,8 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     getUserMedia,
     speechRecognitionFactory,
     speak,
+    cancelSpeech,
+    reviewTimeoutMs = 8000,
     asrFallbackBaseUrl,
     lang = "en-US",
     sessionStorage,
@@ -96,6 +103,8 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     audioContext,
     destination: audioDestination,
     eventTarget: bus,
+    speakText: speak,
+    ...(cancelSpeech !== undefined ? { cancelSpeech } : {}),
   });
 
   const vad = new VAD({
@@ -119,123 +128,127 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
 
   // ---- State ----
   let state: AppState = "IDLE";
+  /** Bumped whenever a new turn starts; stale async continuations bail out. */
+  let turn = 0;
+  /** Transcript of the current LISTEN turn; recognition starts at speechstart. */
+  let transcript: Promise<string> | null = null;
+  /** Review card the user is currently being asked about. */
+  let pendingReview: ReviewItem | null = null;
+  let reviewTimer: ReturnType<typeof setTimeout> | null = null;
 
   function send(event: Parameters<typeof transition>[1]): void {
     try {
       state = transition(state, event);
     } catch {
-      // Illegal transition — ignore; orchestrator never sends bad events
-      // but guard defensively.
+      // Illegal transition — ignore defensively.
     }
   }
 
-  // ---- VAD → LISTEN ----
+  function clearReviewTimer(): void {
+    if (reviewTimer != null) clearTimeout(reviewTimer);
+    reviewTimer = null;
+  }
+
+  function rate(id: string, grade: number): void {
+    try {
+      reviewStore.rate(id, grade as Rating);
+    } catch {
+      // Unknown card — non-fatal.
+    }
+  }
+
+  // The VAD stays active in PLAY, LISTEN and DRILL (it must keep running to
+  // detect the end of speech); it is only off while PAUSED / IDLE.
+
+  // ---- VAD → LISTEN (barge-in) ----
   bus.addEventListener("speechstart", () => {
     if (state === "PLAY") {
       player.pause();
-      send("speech_start");
-      vad.setActive(false); // suppress further speechstart while in LISTEN
     } else if (state === "DRILL") {
-      // User barges in during TTS response — treat as new LISTEN turn.
-      send("speech_start");
-      vad.setActive(false);
+      cancelSpeech?.();
+      clearReviewTimer();
+    } else {
+      return;
     }
+    send("speech_start");
+    turn++;
+    // Start recognising now, while the user is still talking.
+    transcript = asr.transcribe().catch(() => "");
   });
 
   // ---- VAD → DRILL ----
   bus.addEventListener("speechend", () => {
-    if (state === "LISTEN") {
-      send("speech_end");
-      void handleDrillTurn();
-    }
+    if (state !== "LISTEN") return;
+    send("speech_end");
+    void handleDrillTurn(turn);
   });
 
-  // ---- Chunk ended → load next or check review ----
+  // ---- Chunk ended → review prompt or next chunk ----
   bus.addEventListener("chunk-ended", () => {
-    if (state !== "PLAY") return;
-    void afterChunkEnded();
+    if (state === "PLAY") void afterChunkEnded();
   });
 
-  // ---- Drill turn ----
-  async function handleDrillTurn(question?: string): Promise<void> {
-    // If a question is supplied (review-due path), send it directly to the
-    // drill handler instead of transcribing the user's speech.
-    let utterance: string;
-    if (question != null) {
-      utterance = question;
-    } else {
-      utterance = await asr.transcribe();
-      if (utterance.length === 0) {
-        // Nothing heard → silence timeout path
-        send("silence_timeout");
-        saveSession();
-        vad.setActive(true);
-        void continuePlayback();
-        return;
-      }
+  async function handleDrillTurn(myTurn: number): Promise<void> {
+    const utterance = ((await transcript) ?? "").trim();
+    if (myTurn !== turn) return;
+    transcript = null;
+    const review = pendingReview;
+    pendingReview = null;
+
+    if (utterance.length === 0) {
+      if (review != null) rate(review.id, Rating.Again);
+      finishTurn();
+      return;
     }
 
     let responseText = "";
     try {
-      const result = await adapter.drill.handle(utterance);
+      const result = await adapter.drill.handle(
+        utterance,
+        review != null ? { review } : undefined,
+      );
+      if (myTurn !== turn) return;
       responseText = result.responseText;
-      for (const item of result.reviewItems ?? []) {
-        reviewStore.upsert(item);
-      }
+      for (const item of result.reviewItems ?? []) reviewStore.upsert(item);
+      if (review != null) rate(review.id, result.grade ?? Rating.Good);
     } catch {
       responseText = "";
     }
 
     if (responseText.length > 0) {
-      try {
-        await speak(responseText);
-      } catch {
-        // TTS failure is non-fatal
-      }
+      await speak(responseText).catch(() => undefined);
     }
+    // The user may have barged in while we were speaking.
+    if (myTurn !== turn || state !== "DRILL") return;
+    finishTurn();
+  }
 
+  function finishTurn(): void {
     send("drill_done");
     saveSession();
-    vad.setActive(true);
-    await continuePlayback();
+    void player.resume().catch(() => undefined);
   }
 
-  // T12 — after each chunk ends, check for due review items
+  // T12 — after each chunk ends, ask a due review question before new content.
   async function afterChunkEnded(): Promise<void> {
     const due = reviewStore.nextDue();
-    if (due != null) {
-      // Pause content and start a review drill turn
-      player.pause();
-      send("review_due");
-      // Ask the question via TTS, then handle drill with that question
-      try {
-        await speak(due.question);
-      } catch {
-        // Non-fatal TTS failure
-      }
-      // Now wait for the user to answer (re-enable VAD and enter LISTEN via speechstart)
-      // But for simplicity we treat the review item as the utterance we send to drill:
-      await handleDrillTurn(due.question);
-      // Rate the card as Good after a completed drill turn
-      try {
-        reviewStore.rate(due.id, 3 as Parameters<typeof reviewStore.rate>[1]); // Rating.Good = 3
-      } catch {
-        // Non-fatal
-      }
-    } else {
-      await continuePlayback();
+    if (due == null) {
+      await player.resume().catch(() => undefined); // advance to next chunk
+      return;
     }
-  }
-
-  async function continuePlayback(): Promise<void> {
-    if (state !== "PLAY") return;
-    const chunk = await adapter.content.next().catch(() => null);
-    if (chunk == null) return; // content exhausted
-    // The player was already set up; calling player.play() again would
-    // restart from the beginning. Instead we resume / play the next chunk
-    // by resuming the player (it re-reads from the source internally).
-    // Since AudioPlayer.play() calls source.next() itself, we just resume.
-    await player.resume().catch(() => undefined);
+    player.pause();
+    send("review_due");
+    const myTurn = ++turn;
+    await speak(due.question).catch(() => undefined);
+    if (myTurn !== turn || state !== "DRILL") return;
+    // Wait for the user's answer (speechstart → LISTEN → speechend → DRILL).
+    pendingReview = { id: due.id, question: due.question, answer: due.answer };
+    reviewTimer = setTimeout(() => {
+      if (myTurn !== turn || state !== "DRILL") return;
+      pendingReview = null;
+      rate(due.id, Rating.Again);
+      finishTurn();
+    }, reviewTimeoutMs);
   }
 
   // ---- Session helpers ----
@@ -251,16 +264,13 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     async start(): Promise<void> {
       if (state !== "IDLE") return;
 
-      // Try restoring a previous session.
+      // Restore yesterday's position if there is one; always resume in PLAY.
       const snapshot = sessionStore.restore();
       if (snapshot != null) {
-        state = snapshot.state;
         await adapter.content.seek(snapshot.position);
-      } else {
-        send("load");
       }
+      send("load");
 
-      // Start mic acquisition and detection.
       await vad.start();
       vad.setActive(true);
 
@@ -283,6 +293,8 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     },
 
     dispose(): void {
+      clearReviewTimer();
+      turn++;
       send("reset");
       player.dispose();
       vad.dispose();

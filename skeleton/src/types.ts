@@ -26,8 +26,13 @@ export type SkeletonEvent =
 // Content & drill — app-supplied adapters (R6)
 // ---------------------------------------------------------------------------
 
-/** An opaque chunk of audio: either a URL string or an AudioBuffer. */
-export type AudioChunk = string | AudioBuffer;
+/** Text to be read aloud with the injected TTS (e.g. the user's own notes). */
+export interface TextChunk {
+  text: string;
+}
+
+/** A chunk of content: an audio URL, a decoded AudioBuffer, or text for TTS. */
+export type AudioChunk = string | AudioBuffer | TextChunk;
 
 /**
  * App-supplied content source.
@@ -48,6 +53,17 @@ export interface DrillResult {
   responseText: string;
   /** Zero or more review items to upsert into the review store. */
   reviewItems?: ReviewItem[];
+  /**
+   * When the turn answered a review prompt: FSRS grade for that card
+   * (1 Again · 2 Hard · 3 Good · 4 Easy). Defaults to 3.
+   */
+  grade?: 1 | 2 | 3 | 4;
+}
+
+/** Extra context for a drill turn. */
+export interface DrillContext {
+  /** Set when the user is answering a due review prompt. */
+  review?: ReviewItem;
 }
 
 /**
@@ -55,7 +71,7 @@ export interface DrillResult {
  * Receives the user's utterance and returns a spoken response + review items.
  */
 export interface DrillHandler {
-  handle(utterance: string): Promise<DrillResult>;
+  handle(utterance: string, context?: DrillContext): Promise<DrillResult>;
 }
 
 /** A single flashcard-style item managed by the review store. */

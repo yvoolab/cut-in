@@ -32,6 +32,10 @@ export interface AudioPlayerOptions {
   destination: IAudioNode;
   /** EventTarget on which player fires "chunk-ended" and "player-error". */
   eventTarget: EventTarget;
+  /** Reads a TextChunk aloud (production: speechSynthesis wrapper). */
+  speakText?: (text: string) => Promise<void>;
+  /** Stops any TTS in progress (production: `speechSynthesis.cancel()`). */
+  cancelSpeech?: () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -42,16 +46,24 @@ export class AudioPlayer {
   private readonly _ctx: IAudioContext;
   private readonly _dest: IAudioNode;
   private readonly _events: EventTarget;
+  private readonly _speakText: ((text: string) => Promise<void>) | undefined;
+  private readonly _cancelSpeech: (() => void) | undefined;
 
   private _source: ContentSource | null = null;
   private _currentNode: IAudioBufferSourceNode | null = null;
   private _paused = false;
   private _disposed = false;
+  /** Chunk currently playing; replayed on resume if it was interrupted. */
+  private _current: AudioChunk | null = null;
+  /** Bumped on every start/stop so stale "ended" callbacks are ignored. */
+  private _token = 0;
 
   constructor(options: AudioPlayerOptions) {
     this._ctx = options.audioContext;
     this._dest = options.destination;
     this._events = options.eventTarget;
+    this._speakText = options.speakText;
+    this._cancelSpeech = options.cancelSpeech;
   }
 
   // -------------------------------------------------------------------------
@@ -64,6 +76,7 @@ export class AudioPlayer {
   async play(source: ContentSource): Promise<void> {
     this._assertNotDisposed();
     this._source = source;
+    this._current = null;
     this._paused = false;
     await this._playNext();
   }
@@ -86,16 +99,18 @@ export class AudioPlayer {
     if (this._source == null) return;
     this._stopCurrentNode();
     await this._source.seek(position);
+    this._current = null;
     this._paused = false;
     await this._playNext();
   }
 
   /**
-   * Resume after a pause (no seek — continues from next chunk).
+   * Resume after a pause (replays the interrupted chunk), or advance to the
+   * next chunk after one ended. No-op while a chunk is still playing.
    */
   async resume(): Promise<void> {
     this._assertNotDisposed();
-    if (!this._paused) return;
+    if (!this._paused && this._current != null) return;
     this._paused = false;
     if (this._ctx.state === "suspended") {
       await this._ctx.resume();
@@ -120,9 +135,9 @@ export class AudioPlayer {
   private async _playNext(): Promise<void> {
     if (this._paused || this._disposed || this._source == null) return;
 
-    let chunk: AudioChunk | null;
+    let chunk: AudioChunk | null = this._current;
     try {
-      chunk = await this._source.next();
+      chunk ??= await this._source.next();
     } catch (err) {
       this._emitError(err instanceof Error ? err : new Error(String(err)));
       return;
@@ -130,6 +145,16 @@ export class AudioPlayer {
 
     if (chunk == null) {
       // Source exhausted — nothing more to play.
+      return;
+    }
+    this._current = chunk;
+    const token = ++this._token;
+
+    if (typeof chunk === "object" && "text" in chunk) {
+      // Don't block the caller on TTS (start() must return while speaking).
+      void (this._speakText?.(chunk.text) ?? Promise.resolve())
+        .catch(() => undefined)
+        .then(() => { if (token === this._token) this._chunkDone(); });
       return;
     }
 
@@ -141,7 +166,7 @@ export class AudioPlayer {
       return;
     }
 
-    if (this._paused || this._disposed) return;
+    if (this._paused || this._disposed || token !== this._token) return;
 
     const node = this._ctx.createBufferSource();
     node.buffer = buffer;
@@ -149,9 +174,7 @@ export class AudioPlayer {
 
     const onEnded = (): void => {
       node.removeEventListener("ended", onEnded);
-      if (!this._paused && !this._disposed) {
-        this._events.dispatchEvent(new CustomEvent("chunk-ended"));
-      }
+      if (token === this._token) this._chunkDone();
     };
     node.addEventListener("ended", onEnded);
 
@@ -159,7 +182,14 @@ export class AudioPlayer {
     node.start(0);
   }
 
-  private async _resolveChunk(chunk: AudioChunk): Promise<AudioBuffer> {
+  /** A chunk finished; an interrupted one (paused) is kept for replay. */
+  private _chunkDone(): void {
+    if (this._paused || this._disposed) return;
+    this._current = null;
+    this._events.dispatchEvent(new CustomEvent("chunk-ended"));
+  }
+
+  private async _resolveChunk(chunk: string | AudioBuffer): Promise<AudioBuffer> {
     if (typeof chunk !== "string") {
       // Already an AudioBuffer
       return chunk;
@@ -171,6 +201,8 @@ export class AudioPlayer {
   }
 
   private _stopCurrentNode(): void {
+    this._token++;
+    this._cancelSpeech?.();
     if (this._currentNode == null) return;
     try {
       this._currentNode.stop(0);

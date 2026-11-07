@@ -401,3 +401,155 @@ describe("skeleton orchestrator — integration smoke test", () => {
     expect(Object.keys(cards)).toContain("item-1");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Regression tests (2026-11-07): continuous playback, text chunks, review path
+// ---------------------------------------------------------------------------
+
+/** Content source yielding the given chunks in order. */
+function makeListSource(chunks: AudioChunk[]): ContentSource & { nextCalls: number } {
+  let pos = 0;
+  const src = {
+    nextCalls: 0,
+    async next(): Promise<AudioChunk | null> {
+      src.nextCalls++;
+      return pos < chunks.length ? chunks[pos++]! : null;
+    },
+    async seek(p: unknown): Promise<void> { pos = (p as number) ?? 0; },
+    snapshot(): unknown { return pos; },
+  };
+  return src;
+}
+
+function baseOptions(bus: EventTarget, adapter: AppAdapter, speak: SpeakFn, transcript: string | null, reviewTimeoutMs = 5000) {
+  const audioCtx = makeAudioContextStub(bus);
+  return {
+    adapter,
+    audioContext: audioCtx,
+    audioDestination: audioCtx.destination,
+    vadAudioContext: audioCtx,
+    getUserMedia: stubGetUserMedia,
+    speechRecognitionFactory: transcript == null ? null : makeSpeechRecognitionFactory(transcript),
+    speak,
+    sessionStorage: makeMemoryStorage(),
+    reviewStorage: makeMemoryStorage(),
+    eventBus: bus,
+    reviewTimeoutMs,
+  };
+}
+
+/** speak() that blocks on the first utterance of `gate` until release(). */
+function makeGatedSpeak(gate: string) {
+  const spoken: string[] = [];
+  let release: () => void = () => {};
+  let held = false;
+  const fn = async (t: string): Promise<void> => {
+    spoken.push(t);
+    if (t === gate && !held) {
+      held = true;
+      await new Promise<void>((r) => { release = r; });
+    }
+  };
+  return { fn, spoken, release: () => release() };
+}
+
+describe("skeleton orchestrator — regressions", () => {
+  it("plays every chunk in order without stalling after the first", async () => {
+    const bus = new EventTarget();
+    const src = makeListSource([{}, {}, {}] as AudioBuffer[]);
+    const speak = makeSpeak();
+    const c = createSkeleton(baseOptions(bus, { content: src, drill: makeDrillHandler() }, speak, null));
+    await c.start();
+    await flushMicrotasks(30);
+    // 3 chunks + 1 call that returns null (exhausted); no chunk skipped.
+    expect(src.nextCalls).toBe(4);
+    c.dispose();
+  });
+
+  it("reads text chunks aloud through the injected speak()", async () => {
+    const bus = new EventTarget();
+    const src = makeListSource([{ text: "one" }, { text: "two" }]);
+    const speak = makeSpeak();
+    const c = createSkeleton(baseOptions(bus, { content: src, drill: makeDrillHandler() }, speak, null));
+    await c.start();
+    await flushMicrotasks(30);
+    expect(speak.spoken).toEqual(["one", "two"]);
+    c.dispose();
+  });
+
+  it("does not skip a chunk after a drill turn", async () => {
+    const bus = new EventTarget();
+    const src = makeListSource([{ text: "a" }, { text: "b" }, { text: "c" }]);
+    // Hold the first chunk so the barge-in lands while "a" is playing.
+    const g = makeGatedSpeak("a");
+    const drill: DrillHandler = { async handle() { return { responseText: "ok" }; } };
+    const c = createSkeleton(baseOptions(bus, { content: src, drill }, g.fn, "hi"));
+    await c.start();
+    bus.dispatchEvent(new CustomEvent("speechstart"));
+    g.release(); // TTS cancelled by pause → resolves
+    bus.dispatchEvent(new CustomEvent("speechend"));
+    await flushMicrotasks(40);
+    // "a" is replayed after the drill, then b, c — nothing skipped.
+    expect(g.spoken).toEqual(["a", "ok", "a", "b", "c"]);
+    c.dispose();
+  });
+
+  it("asks a due review question, waits for the answer, passes it as context", async () => {
+    const bus = new EventTarget();
+    const src = makeListSource([{ text: "lesson" }, { text: "more" }]);
+    const g = makeGatedSpeak("lesson");
+    const speak = Object.assign(g.fn, { spoken: g.spoken });
+    const seen: Array<{ u: string; review?: string }> = [];
+    const drill: DrillHandler = {
+      async handle(u, ctx) {
+        seen.push({ u, ...(ctx?.review ? { review: ctx.review.id } : {}) });
+        return ctx?.review
+          ? { responseText: "Correct.", grade: 4 }
+          : { responseText: "Noted.", reviewItems: [{ id: "q1", question: "What is X?", answer: "Y" }] };
+      },
+    };
+    const opts = baseOptions(bus, { content: src, drill }, speak, "Y");
+    const c = createSkeleton(opts);
+    await c.start();
+    // Turn 1: user speaks during "lesson" → creates review item q1.
+    bus.dispatchEvent(new CustomEvent("speechstart"));
+    g.release();
+    bus.dispatchEvent(new CustomEvent("speechend"));
+    await flushMicrotasks(30);
+    // "lesson" replays and ends → q1 is due → question asked, app waits.
+    expect(speak.spoken).toContain("What is X?");
+    expect(seen).toHaveLength(1);
+    // Turn 2: the user answers.
+    bus.dispatchEvent(new CustomEvent("speechstart"));
+    bus.dispatchEvent(new CustomEvent("speechend"));
+    await flushMicrotasks(30);
+    expect(seen[1]).toEqual({ u: "Y", review: "q1" });
+    expect(speak.spoken).toContain("Correct.");
+    // Card was rated (no longer due) and playback moved on.
+    const cards = JSON.parse(opts.reviewStorage.getItem("skeleton:fsrs:cards")!) as Record<string, { reps?: number }>;
+    expect(Object.keys(cards)).toContain("q1");
+    expect(speak.spoken).toContain("more");
+    c.dispose();
+  });
+
+  it("an unanswered review prompt times out and playback continues", async () => {
+    const bus = new EventTarget();
+    const src = makeListSource([{ text: "lesson" }, { text: "more" }]);
+    const g = makeGatedSpeak("lesson");
+    const speak = Object.assign(g.fn, { spoken: g.spoken });
+    const drill: DrillHandler = {
+      async handle() { return { responseText: "Noted.", reviewItems: [{ id: "q1", question: "Q?", answer: "A" }] }; },
+    };
+    const c = createSkeleton(baseOptions(bus, { content: src, drill }, speak, "x", 50));
+    await c.start();
+    bus.dispatchEvent(new CustomEvent("speechstart"));
+    g.release();
+    bus.dispatchEvent(new CustomEvent("speechend"));
+    await flushMicrotasks(30);
+    expect(speak.spoken).toContain("Q?");
+    await new Promise((r) => setTimeout(r, 80));
+    await flushMicrotasks(20);
+    expect(speak.spoken).toContain("more");
+    c.dispose();
+  });
+});
