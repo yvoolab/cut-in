@@ -7,10 +7,20 @@ Kiroween 2026 · Skeleton Crew. One skeleton, two apps:
 | Dir | What |
 |---|---|
 | `skeleton/` | Shared core: ambient audio stream · barge-in state machine (play ↔ listen ↔ drill) · resumable session · FSRS review store |
-| `apps/coach/` | Adult coach: interview / talk rehearsal, exam revision from your own material |
+| `apps/coach/` | Adult coach: interview rehearsal, exam revision from your own notes (swappable packs) |
 | `apps/storybook/` | Kids interactive storybook: a story plays; the child speaks and the plot changes |
 
 Built with Kiro: specs in `.kiro/specs/`, steering per app in `.kiro/steering/`, hooks in `.kiro/hooks/`.
+
+## Run it
+
+```sh
+npm install --ignore-scripts
+npm test          # vitest: skeleton + apps
+npm start         # builds to dist/ and serves http://localhost:8787
+```
+
+Works offline by default (rule-based grading and feedback). Set `ANTHROPIC_API_KEY` before `npm start` to let the server's `/api/coach` give LLM feedback; the key stays on the server.
 
 ## Audio setup
 
