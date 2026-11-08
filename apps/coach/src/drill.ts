@@ -33,6 +33,7 @@ export async function askCoach(
 }
 
 const REPEAT = /\b(repeat|say (that|it) again|once more)\b/i;
+const NEXT = /\b(next|continue|carry on|go on|move on|skip)\b/i;
 const QUESTION = /\?$|^(what|why|how|when|where|who|which|can|could|is|are|does|do)\b/i;
 const RESULT = /\b\d+|\b(increased|reduced|saved|cut|grew|delivered|launched|shipped|won|improved)\b/i;
 
@@ -56,6 +57,8 @@ export class CoachDrillHandler implements DrillHandler {
     if (context?.review != null) return this.answerReview(utterance, context.review);
 
     if (seg != null && REPEAT.test(utterance)) return { responseText: seg.text };
+
+    if (NEXT.test(utterance) && words(utterance).length <= 6) return { responseText: "Okay. Carrying on." };
 
     if (pack.mode === "interview") {
       const question = seg?.text ?? "";

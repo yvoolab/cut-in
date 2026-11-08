@@ -120,4 +120,54 @@ describe("drill handler (C4–C6)", () => {
     expect(await askCoach(hangFetch, { mode: "feedback", utterance: "x", context: "y" }, 20)).toBeNull();
     expect(await askCoach(undefined, { mode: "feedback", utterance: "x", context: "y" })).toBeNull();
   });
+
+  it("revise: navigation phrase returns carry-on without calling the LLM", async () => {
+    let calls = 0;
+    const countingFetch = (async (...args: Parameters<typeof fetch>) => {
+      calls++;
+      return okFetch("some answer")(...args);
+    }) as typeof fetch;
+    const d = await at(revise, 1, countingFetch);
+    const r = await d.handle("what's the next question");
+    expect(r.responseText).toBe("Okay. Carrying on.");
+    expect(r.reviewItems).toBeUndefined();
+    expect(calls).toBe(0);
+  });
+
+  it("interview: 'next' returns carry-on without calling the LLM", async () => {
+    let calls = 0;
+    const countingFetch = (async (...args: Parameters<typeof fetch>) => {
+      calls++;
+      return okFetch("feedback text")(...args);
+    }) as typeof fetch;
+    const d = await at(interview, 0, countingFetch);
+    const r = await d.handle("next");
+    expect(r.responseText).toBe("Okay. Carrying on.");
+    expect(r.reviewItems).toBeUndefined();
+    expect(calls).toBe(0);
+  });
+
+  it("interview: long answer containing 'next' still calls the LLM and is not swallowed as navigation", async () => {
+    let calls = 0;
+    const countingFetch = (async (...args: Parameters<typeof fetch>) => {
+      calls++;
+      return okFetch("Good answer with a concrete result.")(...args);
+    }) as typeof fetch;
+    const d = await at(interview, 0, countingFetch);
+    const r = await d.handle("The next day I continued the project and cut costs by 20 percent");
+    expect(calls).toBe(1);
+    expect(r.responseText).not.toBe("Okay. Carrying on.");
+  });
+
+  it("revise: a real question still calls the LLM (no regression)", async () => {
+    let calls = 0;
+    const countingFetch = (async (...args: Parameters<typeof fetch>) => {
+      calls++;
+      return okFetch("It means the resource was not found.")(...args);
+    }) as typeof fetch;
+    const d = await at(revise, 1, countingFetch);
+    const r = await d.handle("what does 404 mean?");
+    expect(r.responseText).toBe("It means the resource was not found.");
+    expect(calls).toBe(1);
+  });
 });
