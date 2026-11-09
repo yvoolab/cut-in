@@ -3,6 +3,7 @@ import type { DrillContext, DrillHandler, DrillResult, ReviewItem } from "../../
 import type { CoachContentSource } from "./content.js";
 import { gradeAnswer, words } from "./grade.js";
 import { buildFeedback } from "./feedback.js";
+import { packContext, type Turn } from "./thread.js";
 
 export interface CoachRequest { mode: "feedback" | "question"; utterance: string; context: string }
 
@@ -34,6 +35,7 @@ export async function askCoach(
 
 const REPEAT = /\b(repeat|say (that|it) again|once more)\b/i;
 const NEXT = /\b(next|continue|carry on|go on|move on|skip)\b/i;
+const TEST_ME = /\b(test|quiz) me\b/i;
 const QUESTION = /\?$|^(what|why|how|when|where|who|which|can|could|is|are|does|do)\b/i;
 const RESULT = /\b\d+|\b(increased|reduced|saved|cut|grew|delivered|launched|shipped|won|improved)\b/i;
 
@@ -45,10 +47,17 @@ export function interviewGrade(answer: string): 1 | 3 | 4 {
 }
 
 export class CoachDrillHandler implements DrillHandler {
+  private thread: Turn[] = [];
+
   constructor(
     private readonly source: CoachContentSource,
     private readonly fetchFn: typeof fetch | undefined = globalThis.fetch?.bind(globalThis),
   ) {}
+
+  /** Playback resumed: the drill-down thread is over. */
+  onResume(): void {
+    this.thread = [];
+  }
 
   async handle(utterance: string, context?: DrillContext): Promise<DrillResult> {
     const { pack } = this.source;
@@ -60,6 +69,15 @@ export class CoachDrillHandler implements DrillHandler {
 
     if (NEXT.test(utterance) && words(utterance).length <= 6) return { responseText: "Okay. Carrying on." };
 
+    // "test me": quiz on the current segment's facts right now (revise mode only)
+    if (pack.mode === "revise" && TEST_ME.test(utterance) && words(utterance).length <= 6) {
+      const facts = seg?.facts ?? [];
+      if (facts.length === 0) return { responseText: "Nothing to test on yet. Carrying on." };
+      const i = this.source.currentIndex();
+      const quizNow: ReviewItem[] = facts.map((f, k) => ({ id: `${pack.id}:${i}:${k}`, question: f.q, answer: f.a }));
+      return { responseText: "Okay, quiz time.", quizNow };
+    }
+
     if (pack.mode === "interview") {
       const question = seg?.text ?? "";
       const text =
@@ -69,17 +87,26 @@ export class CoachDrillHandler implements DrillHandler {
       return { responseText: text, reviewItems: [card] };
     }
 
-    // revise mode
-    if (seg != null && QUESTION.test(utterance.trim())) {
-      const answer = await askCoach(this.fetchFn, { mode: "question", utterance, context: seg.text });
-      if (answer != null) return { responseText: answer };
+    // revise mode: while a thread is open, any non-control speech is a question
+    const isQuestion = seg != null && (QUESTION.test(utterance.trim()) || this.thread.length > 0);
+    if (seg != null && isQuestion) {
+      const answer = await askCoach(this.fetchFn, {
+        mode: "question",
+        utterance,
+        context: packContext(seg.text, this.thread),
+      });
+      if (answer != null) {
+        this.thread.push({ learner: utterance, coach: answer });
+        return { responseText: answer, holdForFollowUp: true };
+      }
     }
     const facts = seg?.facts ?? [];
-    if (facts.length === 0) return { responseText: "Okay. Carrying on." };
+    if (facts.length === 0) return { responseText: "Okay. Carrying on.", ...(isQuestion ? { holdForFollowUp: true } : {}) };
     const i = this.source.currentIndex();
     return {
       responseText: facts.length === 1 ? "Got it. I'll quiz you on that." : `Got it. ${facts.length} questions coming up later.`,
       reviewItems: facts.map((f, k) => ({ id: `${pack.id}:${i}:${k}`, question: f.q, answer: f.a })),
+      ...(isQuestion ? { holdForFollowUp: true } : {}),
     };
   }
 

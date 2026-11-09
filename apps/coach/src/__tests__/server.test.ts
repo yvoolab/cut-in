@@ -101,4 +101,28 @@ describe("server.mjs", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]).toBe("https://api.anthropic.com/v1/messages");
   });
+
+  it("coach(): drill-down prompts (DD-T8) — question allows earlier turns and 'no idea'; feedback unchanged; long context whole", async () => {
+    const sent: Array<{ system: string; messages: Array<{ content: string }> }> = [];
+    const stub = (async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(init.body as string));
+      return new Response(JSON.stringify({ content: [{ type: "text", text: "ok" }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    await m.coach({ mode: "question", utterance: "why?", context: "Material." }, stub, "k", {});
+    const q = sent[0]!.system;
+    expect(q).toMatch(/earlier Learner\/Coach turns/);
+    expect(q).toMatch(/no idea/);
+    expect(q).toContain("two short spoken sentences");
+    expect(q).toContain("No markdown");
+
+    await m.coach({ mode: "feedback", utterance: "I did it", context: "Q?" }, stub, "k", {});
+    expect(sent[1]!.system).toBe(
+      "You are a concise interview coach. The user answered, out loud, the interview question given as context. Reply in at most two short spoken sentences: one strength, one concrete improvement. No lists, no markdown.",
+    );
+
+    const long = "x".repeat(2000);
+    await m.coach({ mode: "question", utterance: "why?", context: long }, stub, "k", {});
+    expect(sent[2]!.messages[0]!.content).toContain(`Context: ${long}\n\n`);
+  });
 });

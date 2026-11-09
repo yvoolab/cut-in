@@ -36,15 +36,15 @@ _Test: `drill-down.test.ts` — (a) two `quizNow` items are asked in order, each
 
 ## Coach app: thread memory
 
-**DD-T5** — [ ] Add `apps/coach/src/thread.ts` with `Turn` and pure `packContext(segmentText, turns, max = 2000)`: segment text, then `Learner: … / Coach: …` per turn oldest first; drop the oldest turns until it fits; slice the segment text only when no turns remain.
+**DD-T5** — [x] Add `apps/coach/src/thread.ts` with `Turn` and pure `packContext(segmentText, turns, max = 2000)`: segment text, then `Learner: … / Coach: …` per turn oldest first; drop the oldest turns until it fits; slice the segment text only when no turns remain.
 _Req: D2_
 _Test: `apps/coach/src/__tests__/thread.test.ts` — turns appear in order; oldest dropped first; length ≤ 2000 for many long turns; ≤ 2000 for an oversized segment with no turns; empty thread returns the segment text unchanged_
 
-**DD-T6** — [ ] In `apps/coach/src/drill.ts`: add `thread: Turn[]` and `onResume()` (clears it); in revise mode treat any non-control utterance as a question while a thread is open; send `packContext(seg.text, this.thread)` as `context`; push `{ learner, coach }` on an LLM answer and return `holdForFollowUp: true`; return `holdForFollowUp: true` also on the offline fallback for a question. `NEXT`/`REPEAT` results keep no hold. Interview mode unchanged.
+**DD-T6** — [x] In `apps/coach/src/drill.ts`: add `thread: Turn[]` and `onResume()` (clears it); in revise mode treat any non-control utterance as a question while a thread is open; send `packContext(seg.text, this.thread)` as `context`; push `{ learner, coach }` on an LLM answer and return `holdForFollowUp: true`; return `holdForFollowUp: true` also on the offline fallback for a question. `NEXT`/`REPEAT` results keep no hold. Interview mode unchanged.
 _Req: D1, D2, D5_
 _Test: `apps/coach/src/__tests__/coach.test.ts` — second question's captured fetch body has the first `Learner:`/`Coach:` turns in `context`; `onResume()` then a new question has none; answered question and offline question set `holdForFollowUp`; "carry on" does not and makes no LLM call; "I have no idea, just tell me" inside a thread goes to the LLM; interview results never set hold_
 
-**DD-T7** — [ ] In `apps/coach/src/drill.ts` add `TEST_ME` (≤ 6 words, revise mode, checked before `QUESTION`): with segment facts return `{ responseText: "Okay, quiz time.", quizNow: facts as ReviewItems with the existing ids }`; without facts return "Nothing to test on yet. Carrying on." with no `quizNow`.
+**DD-T7** — [x] In `apps/coach/src/drill.ts` add `TEST_ME` (≤ 6 words, revise mode, checked before `QUESTION`): with segment facts return `{ responseText: "Okay, quiz time.", quizNow: facts as ReviewItems with the existing ids }`; without facts return "Nothing to test on yet. Carrying on." with no `quizNow`.
 _Req: D4, D5_
 _Test: `coach.test.ts` — "test me" and "quiz me" return `quizNow` equal to the segment's facts without calling `fetch`; a segment without facts returns no `quizNow`; a long sentence containing "test me" is not swallowed (goes the normal path)_
 
@@ -52,7 +52,7 @@ _Test: `coach.test.ts` — "test me" and "quiz me" return `quizNow` equal to the
 
 ## Server prompt
 
-**DD-T8** — [ ] Edit `SYSTEM.question` in `server.mjs` as in the design (earlier Learner/Coach turns and terms from them allowed; "no idea" answered directly; still at most two short spoken sentences; no markdown). Leave `coach()`, the request shape and the proxy path untouched.
+**DD-T8** — [x] Edit `SYSTEM.question` in `server.mjs` as in the design (earlier Learner/Coach turns and terms from them allowed; "no idea" answered directly; still at most two short spoken sentences; no markdown). Leave `coach()`, the request shape and the proxy path untouched.
 _Req: D3_
 _Test: `apps/coach/src/__tests__/server.test.ts` — with a key and a stub fetch, the Anthropic request's `system` for mode `question` mentions earlier turns and the "no idea" case and keeps "two short spoken sentences"; mode `feedback` system prompt is byte-identical to before; a 2000-char context is passed whole_
 

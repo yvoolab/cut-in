@@ -23,7 +23,7 @@ const SYSTEM = {
   feedback:
     "You are a concise interview coach. The user answered, out loud, the interview question given as context. Reply in at most two short spoken sentences: one strength, one concrete improvement. No lists, no markdown.",
   question:
-    "You are a concise study coach. Answer the user's question using the study material given as context. At most two short spoken sentences. No markdown.",
+    "You are a concise study coach. Answer the user's question using the study material and any earlier Learner/Coach turns given as context. You may explain any term that appears in those earlier turns. If the learner says they have no idea, explain the point directly instead of refusing or asking them to guess. At most two short spoken sentences. No markdown.",
 };
 
 /** Returns the coach's reply, or null (no key/proxy, bad input, upstream failure). */

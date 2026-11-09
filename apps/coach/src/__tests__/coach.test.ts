@@ -171,3 +171,132 @@ describe("drill handler (C4–C6)", () => {
     expect(calls).toBe(1);
   });
 });
+
+describe("drill-down thread (DD-T6)", () => {
+  async function at(pack: Pack, n: number, fetchFn: typeof fetch | undefined) {
+    const src = new CoachContentSource(pack);
+    for (let i = 0; i <= n; i++) await src.next();
+    return new CoachDrillHandler(src, fetchFn);
+  }
+
+  /** Stub fetch that records each request's `context` and answers with a fixed text. */
+  function capturing(text: string) {
+    const contexts: string[] = [];
+    const f = (async (_u: unknown, init?: RequestInit) => {
+      contexts.push((JSON.parse(String(init?.body)) as { context: string }).context);
+      return new Response(JSON.stringify({ text }), { status: 200 });
+    }) as typeof fetch;
+    return { f, contexts };
+  }
+
+  it("second question's context carries the first Learner/Coach turns", async () => {
+    const { f, contexts } = capturing("First answer.");
+    const d = await at(revise, 1, f);
+    await d.handle("what is an API?");
+    await d.handle("and a rate limit?");
+    expect(contexts[0]).not.toContain("Learner:");
+    expect(contexts[1]).toContain("Learner: what is an API?");
+    expect(contexts[1]).toContain("Coach: First answer.");
+  });
+
+  it("onResume clears the thread", async () => {
+    const { f, contexts } = capturing("An answer.");
+    const d = await at(revise, 1, f);
+    await d.handle("what is an API?");
+    d.onResume();
+    await d.handle("what is a token?");
+    expect(contexts[1]).not.toContain("Learner:");
+    expect(contexts[1]).not.toContain("Coach:");
+  });
+
+  it("answered and offline questions hold for a follow-up", async () => {
+    const online = await at(revise, 1, okFetch("Because."));
+    expect((await online.handle("why?")).holdForFollowUp).toBe(true);
+    const offline = await at(revise, 1, downFetch);
+    expect((await offline.handle("what does 404 mean?")).holdForFollowUp).toBe(true);
+  });
+
+  it("'carry on' does not hold and makes no LLM call", async () => {
+    let calls = 0;
+    const f = (async (...args: Parameters<typeof fetch>) => {
+      calls++;
+      return okFetch("x")(...args);
+    }) as typeof fetch;
+    const d = await at(revise, 1, f);
+    await d.handle("what is an API?");
+    const r = await d.handle("carry on");
+    expect(r.holdForFollowUp).toBeUndefined();
+    expect(r.responseText).toBe("Okay. Carrying on.");
+    expect(calls).toBe(1);
+  });
+
+  it("inside a thread, 'I have no idea, just tell me' goes to the LLM", async () => {
+    let calls = 0;
+    const f = (async (...args: Parameters<typeof fetch>) => {
+      calls++;
+      return okFetch("Here is the explanation.")(...args);
+    }) as typeof fetch;
+    const d = await at(revise, 1, f);
+    await d.handle("what is an API?");
+    const r = await d.handle("I have no idea, just tell me");
+    expect(calls).toBe(2);
+    expect(r.responseText).toBe("Here is the explanation.");
+    expect(r.holdForFollowUp).toBe(true);
+  });
+
+  it("interview results never set hold", async () => {
+    const d = await at(interview, 0, okFetch("Good."));
+    expect((await d.handle("What is this?")).holdForFollowUp).toBeUndefined();
+    const off = await at(interview, 0, downFetch);
+    expect((await off.handle("I worked hard.")).holdForFollowUp).toBeUndefined();
+  });
+});
+
+describe("drill-down 'test me' (DD-T7)", () => {
+  async function at(pack: Pack, n: number, fetchFn: typeof fetch | undefined) {
+    const src = new CoachContentSource(pack);
+    for (let i = 0; i <= n; i++) await src.next();
+    return new CoachDrillHandler(src, fetchFn);
+  }
+
+  function counting() {
+    const state = { calls: 0 };
+    const f = (async (...args: Parameters<typeof fetch>) => {
+      state.calls++;
+      return okFetch("An answer.")(...args);
+    }) as typeof fetch;
+    return { f, state };
+  }
+
+  it("'test me' and 'quiz me' return the segment's facts as quizNow, no fetch", async () => {
+    const { f, state } = counting();
+    const d = await at(revise, 2, f);
+    const facts = revise.segments[2]!.facts!;
+    const expected = facts.map((x, k) => ({ id: `${revise.id}:2:${k}`, question: x.q, answer: x.a }));
+    for (const phrase of ["test me", "quiz me"]) {
+      const r = await d.handle(phrase);
+      expect(r.responseText).toBe("Okay, quiz time.");
+      expect(r.quizNow).toEqual(expected);
+    }
+    expect(state.calls).toBe(0);
+  });
+
+  it("a segment without facts returns no quizNow", async () => {
+    const { f, state } = counting();
+    const bare: Pack = { id: "bare", title: "Bare", mode: "revise", segments: [{ text: "Nothing to quiz here." }] };
+    const d = await at(bare, 0, f);
+    const r = await d.handle("test me");
+    expect(r.quizNow).toBeUndefined();
+    expect(r.responseText).toBe("Nothing to test on yet. Carrying on.");
+    expect(state.calls).toBe(0);
+  });
+
+  it("a long sentence containing 'test me' goes the normal path", async () => {
+    const { f, state } = counting();
+    const d = await at(revise, 2, f);
+    const r = await d.handle("why would you ever want to test me on this particular material today?");
+    expect(r.quizNow).toBeUndefined();
+    expect(state.calls).toBe(1);
+    expect(r.responseText).toBe("An answer.");
+  });
+});
