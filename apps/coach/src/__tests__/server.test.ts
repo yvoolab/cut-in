@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 
+type AgentReply = { text: string; action: string; items?: Array<{ q: string; a: string }> };
 type ServerModule = {
   resolvePath(p: string): string | null;
   coach(
@@ -8,6 +9,15 @@ type ServerModule = {
     key: string | undefined,
     proxy?: { url?: string; token?: string },
   ): Promise<string | null>;
+  coachAgent(
+    body: unknown,
+    fetchFn: typeof fetch,
+    key: string | undefined,
+    proxy?: { url?: string; token?: string },
+  ): Promise<AgentReply | null>;
+  AGENT_SYSTEM: string;
+  AGENT_SCHEMA: unknown;
+  normaliseAgent(out: unknown): AgentReply | null;
 };
 const SERVER: string = "../../../../server.mjs";
 const m = (await import(SERVER)) as ServerModule;
@@ -124,5 +134,77 @@ describe("server.mjs", () => {
     const long = "x".repeat(2000);
     await m.coach({ mode: "question", utterance: "why?", context: long }, stub, "k", {});
     expect(sent[2]!.messages[0]!.content).toContain(`Context: ${long}\n\n`);
+  });
+});
+
+describe("server.mjs agent mode (DD-T12)", () => {
+  const body = { mode: "agent", utterance: "so what is a token?", context: "Material." };
+  const anthropic = (reply: unknown) =>
+    JSON.stringify({ content: [{ type: "text", text: typeof reply === "string" ? reply : JSON.stringify(reply) }] });
+
+  it("AGENT_SYSTEM carries the key phrases", () => {
+    for (const p of ["hold", "continue", "quiz", "repeat", "skip", "no idea"]) expect(m.AGENT_SYSTEM).toContain(p);
+  });
+
+  it("direct path: agent system, schema, 400 tokens, no caller-supplied system; parses the reply", async () => {
+    const sent: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    const stub = (async (url: string, init: RequestInit) => {
+      sent.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(init.body as string) });
+      return new Response(anthropic({ text: "A token is a credential.", action: "hold" }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const r = await m.coachAgent({ ...body, system: "evil" }, stub, "k", {});
+    expect(r).toEqual({ text: "A token is a credential.", action: "hold" });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toBe("https://api.anthropic.com/v1/messages");
+    expect(sent[0]!.headers["x-api-key"]).toBe("k");
+    expect(sent[0]!.body["system"]).toBe(m.AGENT_SYSTEM);
+    expect(sent[0]!.body["max_tokens"]).toBe(400);
+    expect(sent[0]!.body["output_config"]).toEqual({ format: { type: "json_schema", schema: m.AGENT_SCHEMA } });
+  });
+
+  it("proxy path: forwards mode agent with the bearer token and no system", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const stub = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ text: "Proxy.", action: "continue" }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const r = await m.coachAgent(body, stub, "also-key", { url: "https://p.example/", token: "t" });
+    expect(r).toEqual({ text: "Proxy.", action: "continue" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe("https://p.example/v1/coach");
+    expect((calls[0]!.init.headers as Record<string, string>)["authorization"]).toBe("Bearer t");
+    const sent = JSON.parse(calls[0]!.init.body as string);
+    expect(sent).toEqual({ mode: "agent", utterance: body.utterance, context: body.context });
+  });
+
+  it("normalisation: unknown action → hold; items only for quiz; cap 3; bad entries removed", () => {
+    expect(m.normaliseAgent({ text: "x", action: "dance" })).toEqual({ text: "x", action: "hold" });
+    expect(m.normaliseAgent({ text: "x", action: "hold", items: [{ q: "a", a: "b" }] })).toEqual({ text: "x", action: "hold" });
+    const items = [1, 2, 3, 4, 5].map((i) => ({ q: `q${i}`, a: `a${i}` }));
+    expect(m.normaliseAgent({ text: "x", action: "quiz", items })!.items).toHaveLength(3);
+    expect(m.normaliseAgent({ text: "x", action: "quiz", items: [{ q: "q" }, { q: "q", a: "a" }] })!.items).toEqual([
+      { q: "q", a: "a" },
+    ]);
+    expect(m.normaliseAgent({ text: "x", action: "quiz", items: [{ q: "q" }] })).toEqual({ text: "x", action: "quiz" });
+    expect(m.normaliseAgent({ text: "y".repeat(900), action: "hold" })!.text).toHaveLength(600);
+    expect(m.normaliseAgent({ action: "hold" })).toBeNull();
+  });
+
+  it("failures → null: malformed JSON, non-ok, no key, thrown fetch", async () => {
+    const bad = (async () => new Response(anthropic("not json"), { status: 200 })) as unknown as typeof fetch;
+    const nonOk = (async () => new Response("", { status: 500 })) as unknown as typeof fetch;
+    const boom = (async () => {
+      throw new Error("down");
+    }) as unknown as typeof fetch;
+    expect(await m.coachAgent(body, bad, "k", {})).toBeNull();
+    expect(await m.coachAgent(body, nonOk, "k", {})).toBeNull();
+    expect(await m.coachAgent(body, nonOk, "k", { url: "https://p.example", token: "t" })).toBeNull();
+    expect(await m.coachAgent(body, boom, "k", {})).toBeNull();
+    expect(await m.coachAgent(body, bad, undefined, {})).toBeNull();
+  });
+
+  it("coach() with mode agent still returns null", async () => {
+    const stub = (async () => new Response(anthropic("x"), { status: 200 })) as unknown as typeof fetch;
+    expect(await m.coach(body, stub, "k", {})).toBeNull();
   });
 });

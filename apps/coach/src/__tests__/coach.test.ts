@@ -252,6 +252,116 @@ describe("drill-down thread (DD-T6)", () => {
   });
 });
 
+describe("model-chosen action (DD-T14)", () => {
+  async function at(pack: Pack, n: number, fetchFn: typeof fetch | undefined) {
+    const src = new CoachContentSource(pack);
+    for (let i = 0; i <= n; i++) await src.next();
+    return new CoachDrillHandler(src, fetchFn);
+  }
+
+  /** Stub that answers with `reply` and records every request body. */
+  function agent(reply: unknown) {
+    const bodies: Array<{ mode: string; utterance: string; context: string }> = [];
+    const f = (async (_u: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify(reply), { status: 200 });
+    }) as typeof fetch;
+    return { f, bodies };
+  }
+
+  const bare: Pack = { id: "bare", title: "Bare", mode: "revise", segments: [{ text: "Plain segment text." }] };
+  const facts = revise.segments[2]!.facts!;
+  const factCards = facts.map((x, k) => ({ id: `${revise.id}:2:${k}`, question: x.q, answer: x.a }));
+
+  it("hold → holdForFollowUp and mode agent is sent; empty text is treated as continue", async () => {
+    const { f, bodies } = agent({ text: "An answer.", action: "hold" });
+    const d = await at(revise, 2, f);
+    expect(await d.handle("so what does that imply")).toEqual({ responseText: "An answer.", holdForFollowUp: true });
+    expect(bodies[0]!.mode).toBe("agent");
+
+    const e = await at(revise, 2, agent({ text: "", action: "hold" }).f);
+    expect(await e.handle("hmm")).toEqual({ responseText: "", reviewItems: factCards });
+  });
+
+  it("continue → segment facts as reviewItems (none when no facts)", async () => {
+    const d = await at(revise, 2, agent({ text: "Great.", action: "continue" }).f);
+    expect(await d.handle("ok got it")).toEqual({ responseText: "Great.", reviewItems: factCards });
+    const e = await at(bare, 0, agent({ text: "", action: "continue" }).f);
+    expect(await e.handle("ok got it")).toEqual({ responseText: "" });
+  });
+
+  it("quiz → model items with stable ids; else facts; else nothing", async () => {
+    const items = [{ q: "What is an API?", a: "an interface" }, { q: "Rate limit?", a: "a request cap" }];
+    const d = await at(revise, 2, agent({ text: "Quiz time.", action: "quiz", items }).f);
+    const r1 = await d.handle("test me on what we just talked about");
+    const r2 = await d.handle("test me on what we just talked about");
+    expect(r1).toEqual({
+      responseText: "Quiz time.",
+      quizNow: [
+        { id: `${revise.id}:ai:what-is-an-api`, question: "What is an API?", answer: "an interface" },
+        { id: `${revise.id}:ai:rate-limit`, question: "Rate limit?", answer: "a request cap" },
+      ],
+    });
+    expect(r2.quizNow!.map((c) => c.id)).toEqual(r1.quizNow!.map((c) => c.id));
+
+    const e = await at(revise, 2, agent({ text: "Ok.", action: "quiz" }).f);
+    expect((await e.handle("quiz on this please")).quizNow).toEqual(factCards);
+    const g = await at(bare, 0, agent({ text: "Ok.", action: "quiz" }).f);
+    expect(await g.handle("quiz on this please")).toEqual({ responseText: "Ok." });
+  });
+
+  it("repeat → text plus segment text, contentChanged; skip → contentChanged", async () => {
+    const d = await at(revise, 1, agent({ text: "Sure.", action: "repeat" }).f);
+    expect(await d.handle("could you go over that part in more detail")).toEqual({
+      responseText: `Sure. ${revise.segments[1]!.text}`,
+      contentChanged: true,
+    });
+    const e = await at(revise, 1, agent({ text: "Skipping.", action: "skip" }).f);
+    expect(await e.handle("I already know this one")).toEqual({ responseText: "Skipping.", contentChanged: true });
+  });
+
+  it("control phrases make zero fetch calls; a 9-word sentence containing 'repeat' goes to the model", async () => {
+    const { f, bodies } = agent({ text: "Fine.", action: "hold" });
+    const d = await at(revise, 2, f);
+    await d.handle("carry on");
+    await d.handle("repeat that");
+    await d.handle("test me");
+    expect(bodies).toHaveLength(0);
+    const r = await d.handle("can you repeat what an API is, more simply?");
+    expect(bodies).toHaveLength(1);
+    expect(r.responseText).toBe("Fine.");
+  });
+
+  it("null reply → offline tail after exactly one attempt", async () => {
+    let calls = 0;
+    const down = (async () => {
+      calls++;
+      return new Response("", { status: 503 });
+    }) as typeof fetch;
+    const d = await at(revise, 2, down);
+    const r = await d.handle("what does 404 mean?");
+    expect(calls).toBe(1);
+    expect(r.holdForFollowUp).toBe(true);
+    expect(r.reviewItems).toEqual(factCards);
+  });
+
+  it("second agent call's context contains the first turn", async () => {
+    const { f, bodies } = agent({ text: "First answer.", action: "hold" });
+    const d = await at(revise, 1, f);
+    await d.handle("what is an API?");
+    await d.handle("and a rate limit?");
+    expect(bodies[1]!.context).toContain("Learner: what is an API?");
+    expect(bodies[1]!.context).toContain("Coach: First answer.");
+  });
+
+  it("interview mode never calls the agent", async () => {
+    const { f, bodies } = agent({ text: "Good.", action: "hold" });
+    const d = await at(interview, 0, f);
+    await d.handle("I planned the work and we delivered on time.");
+    expect(bodies.every((b) => b.mode === "feedback")).toBe(true);
+  });
+});
+
 describe("drill-down 'test me' (DD-T7)", () => {
   async function at(pack: Pack, n: number, fetchFn: typeof fetch | undefined) {
     const src = new CoachContentSource(pack);

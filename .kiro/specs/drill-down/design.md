@@ -161,3 +161,185 @@ No change to `state-machine.ts`. Used transitions: `LISTEN→DRILL` (`speech_end
 **Server — `apps/coach/src/__tests__/server.test.ts`** (extend): with a key and a stub fetch, the `question` system prompt allows earlier turns and "no idea", keeps the two-sentence limit; `feedback` prompt unchanged.
 
 **Human check, once, headphones:** ask → follow up on a word in the answer → "test me" → answer both → lesson resumes; then ask and stay silent 6 s → lesson resumes.
+
+---
+---
+
+# Part 2 — the model decides (D7) and session review (D8)
+
+Requirements: `requirements.md` Part 2 (D7–D9). Part 1 above is the machinery and stays; Part 2 adds (a) a third Worker/server mode `agent` whose reply picks one of five actions that map onto the Part 1 machinery, and (b) a session review loop in the skeleton. Where Part 1 says "no Worker change", Part 2 supersedes it for exactly one new mode.
+
+## P2.1 What is reused, what is new
+
+| Need | Reused | New |
+|---|---|---|
+| hold / follow-up window (D1) | `holdForFollowUp` | — |
+| quiz now (D4) | `quizNow` queue, 5-question cap | model-supplied items → `ReviewItem`s |
+| skip | `contentChanged` (drops the interrupted chunk, `resume()` fetches the next segment) | — |
+| repeat | seg text spoken | `contentChanged` so the interrupted chunk is not read a second time |
+| continue | `finishTurn()` | — |
+| thread memory (D2) | `packContext`, `onResume` | — |
+| model call | `/api/coach` route, proxy path, 3 s timeout, offline fallback | `mode: "agent"`, `askAgent`, `parseAgentReply` |
+| session review (D8) | answer window, `quizNow`-style queue, `followUpMs` | stats in `rate()`, `content-ended` event, three optional fields |
+
+Skeleton changes for D7: none. Everything for D7 is in `apps/coach`, `server.mjs` and the Worker.
+
+## P2.2 Wire contract (D7)
+
+Request (unchanged shape): `{ mode: "agent", utterance, context }`, `context` = `packContext(seg.text, thread)` (≤ 2000 chars). The caller never sends a system prompt.
+
+Response: `{ text: string, action: "hold"|"continue"|"quiz"|"repeat"|"skip", items?: { q: string, a: string }[] }`.
+
+JSON schema used for structured output (Worker and `server.mjs` direct path, same object):
+
+```
+{ type: "object", additionalProperties: false, required: ["text", "action"],
+  properties: {
+    text:   { type: "string" },
+    action: { type: "string", enum: ["hold","continue","quiz","repeat","skip"] },
+    items:  { type: "array", items: { type: "object", additionalProperties: false,
+              required: ["q","a"], properties: { q: {type:"string"}, a: {type:"string"} } } } } }
+```
+
+Structured-output schemas do not reliably enforce `maxItems`, so the cap is applied in code, not in the schema.
+
+Server-side normalisation (Worker and `server.mjs`, same few lines in each, because they are separate repos): `text` → string sliced to 600; `action` not in the enum → `"hold"`; `items` kept only when `action === "quiz"`, entries with non-empty string `q` and `a` only, each sliced to 200, at most 3, omitted if none left. The client validates again (the network is untrusted).
+
+`agent` system prompt (one constant, identical text in `worker.js` and `server.mjs`; tests in each repo assert its key phrases so drift is caught):
+
+> You are a concise voice study coach in a hands-free lesson. The context holds the study material and any earlier Learner/Coach turns; the user message is what the learner just said. Return JSON {text, action, items}. text: what you say aloud, at most two short spoken sentences, no markdown; empty if there is nothing to say. action: hold = you answered or asked something and the learner may follow up; continue = the learner is done or acknowledged, resume the lesson; quiz = test the learner now; repeat = re-read the current segment; skip = move to the next segment. Explain any term from the material or from earlier turns directly; if the learner says they have no idea, explain instead of refusing. For quiz, items may hold 1 to 3 {q, a} drawn from the earlier turns or the material, with short spoken answers; omit items to quiz on the segment's own facts.
+
+## P2.3 Worker — `../ai-side-hustle/products/wp-alt-plugin/worker/worker.js`
+
+The real Worker lives in the `ai-side-hustle` repo at `products/wp-alt-plugin/worker/` (files `worker.js`, `worker.test.mjs`; run with `node --test worker.test.mjs` inside that directory). `.worker-ref/` in this repo is a read-only copy, refreshed after the change, never edited.
+
+Changes, all inside the `/v1/coach` branch plus two new top-level constants:
+
+- Add `AGENT_SYSTEM` (the prompt above) and `AGENT_SCHEMA` next to `COACH_SYSTEM`. `COACH_SYSTEM` is not touched, so `feedback` and `question` keep their exact system text.
+- Validation: `const isAgent = mode === "agent"`; accept when `isAgent || Object.hasOwn(COACH_SYSTEM, mode)`; still 400 `bad_request` otherwise.
+- Call: `isAgent ? claude(env, AGENT_SYSTEM, content, AGENT_SCHEMA, 400) : claude(env, COACH_SYSTEM[mode], content, existingSchema, 300)`. The `feedback`/`question` arguments (schema object, `content`, 300) are the current ones, byte for byte.
+- Response: `isAgent ? json(normaliseAgent(out)) : json({ text: out.text })`. The spend write (`env.KV.put(spKey, …)`), auth, cap check and slicing run unchanged for both.
+- `/v1/alt`, `generate`, `status`, `register`, `clip`, `REVIEW`, `SYSTEM`: no edits. The diff must show no hunk in those.
+
+The existing happy-path test already asserts the feedback system text exactly. To make "byte-identical" a checked fact rather than a promise, the first Worker task adds golden tests that pass on the current code and keep passing afterwards: the full Anthropic request body (model, max_tokens, system array, thinking, output_config, messages) deep-equals a recorded literal for `feedback` and `question`, and the `/v1/alt` request/response for one image is likewise pinned.
+
+Deployment order matters in proxy mode: the Worker must be deployed (human step, `wrangler deploy`) before the client sends `agent` through `COACH_PROXY_URL`. Until then the old Worker answers 400 and the client falls back to the offline path (P2.5), so nothing breaks, it is just not smart.
+
+## P2.4 `server.mjs` — local server
+
+- New `AGENT_SYSTEM`, `AGENT_SCHEMA`, `normaliseAgent`, and exported `coachAgent(body, fetchFn, key, proxy)` returning `{ text, action, items? } | null`. `SYSTEM`, `coach()` and its return type stay as they are, so the `feedback`/`question` requests and `server.test.ts` expectations are untouched (`coach()` still returns `null` for `agent`, because `SYSTEM` has no such key).
+- Proxy path: same request as `coach()` with `mode: "agent"`, parse `{ text, action, items }`, `normaliseAgent`.
+- Direct path: same request as `coach()` plus `output_config: { format: { type: "json_schema", schema: AGENT_SCHEMA } }` (same form the Worker uses), `max_tokens: 400`, `system: AGENT_SYSTEM`; parse the first text block as JSON; any failure → `null`.
+- HTTP handler: `if (body.mode === "agent")` → `coachAgent(...)`; 200 with the JSON object, else 503 with an empty body (same as today). Other modes take the current line unchanged.
+
+## P2.5 Client — `apps/coach/src/agent.ts` (new, pure + one fetch helper) and `drill.ts`
+
+```ts
+export type AgentAction = "hold" | "continue" | "quiz" | "repeat" | "skip";
+export interface AgentReply { text: string; action: AgentAction; items?: { q: string; a: string }[] }
+export function parseAgentReply(raw: unknown): AgentReply | null
+export async function askAgent(fetchFn, body: { utterance: string; context: string }, timeoutMs = 3000): Promise<AgentReply | null>
+```
+
+`parseAgentReply`: not an object or `text` not a string → `null` (malformed → offline path); `text` trimmed; `action` missing or not one of the five → `"hold"`; `items` honoured only for `quiz`, entries need non-empty string `q`/`a`, max 3; empty result → omitted. A reply that only has `{ text }` (what Part 1 stubs and old servers return) therefore parses as `hold`, which keeps older tests meaningful. `askAgent` is `askCoach`'s sibling: same `/api/coach` POST, `mode: "agent"`, same timeout/abort/null-on-failure.
+
+`CoachDrillHandler.handle` order in revise mode becomes:
+
+1. `review` present → `answerReview` (unchanged).
+2. Control phrases, instant, no model call, each ≤ 6 words: `REPEAT` (gains the ≤ 6 word limit D7 states; today it has none, so "can you repeat what an API is, more simply?" is currently swallowed), `NEXT`, `TEST_ME`, and the D8 end-session phrase (P2.7). Their results are unchanged.
+3. Interview mode unchanged (its own `feedback` call).
+4. Anything else in revise mode → `askAgent(fetchFn, { utterance, context: packContext(seg.text, thread) })`.
+   - Reply `null` (no key, error, timeout, malformed): do not call `question` as a second network attempt; go straight to the existing offline tail (`isQuestion` with the existing QUESTION/thread rule, fact cards, `holdForFollowUp` on questions). D5 stays true.
+   - Reply present: map by action (table below), and when `text` is non-empty push `{ learner: utterance, coach: text }` onto the thread so the next call and a later "test me on what we just talked about" see it.
+
+| action | DrillResult | effect in skeleton |
+|---|---|---|
+| `hold` (empty `text` → treated as `continue`) | `{ responseText: text, holdForFollowUp: true }` | D1 window |
+| `continue` | `{ responseText: text, reviewItems: segment facts as cards }` (same ids as today's statement path; none if the segment has no facts) | `finishTurn()` resumes; `text` may be `""` (skeleton skips speaking) |
+| `quiz` | `{ responseText: text, quizNow }`, `quizNow` = model items, else segment facts; if neither exist, no `quizNow` | D4 queue; resumes after the last question |
+| `repeat` | `{ responseText: [text, seg.text].filter(Boolean).join(" "), contentChanged: true }` | spoken, then the interrupted chunk is dropped so it is not read a third time, then the next segment |
+| `skip` | `{ responseText: text, contentChanged: true }` | `dropCurrent()`; `resume()` plays the next segment |
+
+Model-supplied quiz items become cards with a deterministic id `${pack.id}:ai:${slug(q)}` (`slug` = lowercase alphanumerics and dashes, ≤ 40 chars) so asking the same thing twice reuses one FSRS card instead of piling up duplicates. `quizNow` already upserts them (Part 1), which satisfies "become review cards".
+
+Why `continue` carries the fact cards: in revise mode today a statement from the learner is what queues the segment's facts for later quizzing; routing all non-control speech to the model would silently stop creating cards, so `continue` (the model's "acknowledged") keeps that behaviour.
+
+## P2.6 Skeleton — session statistics (D8)
+
+Generic, opt-in, nothing for the storybook:
+
+- `SkeletonOptions.sessionReview?: boolean` (default `false`). With `false`, none of the paths below run, so existing apps and tests are unchanged.
+- Stats are kept in every case (cheap): `rate(card, grade)` now takes the card (all three call sites already have it) and records `asked++`; `grade >= 3` is right, otherwise the card goes into `missed: Map<id, ReviewItem>`; a later right answer to a missed card in the same session removes it from `missed`. So `missed` means "latest rating this session was wrong".
+- New pure module `skeleton/src/session-review.ts`, exported from `index.ts`: `buildSessionReview({ asked, right, missed }): string`. Text: counts, up to 3 missed names, then "and N more". No questions yet → "You haven't answered any questions yet." The name of a card is its `question` cut to 8 words (cards have no separate label; see open decisions). The spoken prompt appended by the skeleton is `Keep going, or start a new session?`.
+
+New optional types:
+
+```ts
+DrillResult.sessionAction?: "end" | "keep" | "new";   // end: review now; keep/new: answer to the prompt
+DrillContext.sessionPrompt?: boolean;                 // set while the "keep going or new session" question is open
+```
+
+## P2.7 Skeleton — review flow, keep, new
+
+Triggers (all require `sessionReview: true`):
+
+1. Pack end: `AudioPlayer._playNext` dispatches a new `content-ended` event on the shared bus when `next()` returns `null` (today it returns silently). The skeleton listens; if `state === "PLAY"` and not already `packEnded`, set `packEnded = true`, `send("review_due")` (PLAY→DRILL, same as `afterChunkEnded`) and call `startSessionReview()`.
+2. Spoken: the coach handler returns `{ responseText: "", sessionAction: "end" }` for "end session" / "how did I do" (≤ 6 words, either mode, as a control phrase before the model). `handleDrillTurn` sees `sessionAction === "end"` and calls `startSessionReview()` (state is already DRILL, player already paused by the barge-in).
+
+`startSessionReview()`: `++turn`, `pendingSessionPrompt = true`, speak `buildSessionReview(stats) + " Keep going, or start a new session?"`, stale guard, then `armAnswerWindow(myTurn, followUpMs, keepGoing)`. Barge-in during the speech works as everywhere (speechstart in DRILL cancels speech and reuses the early transcript).
+
+`handleDrillTurn` reads and clears `pendingSessionPrompt` like it does `pendingReview`, and passes `{ sessionPrompt: true }` in the context. Outcomes:
+
+- result `sessionAction: "new"` → speak `responseText`, then `newSession()`.
+- result `sessionAction: "keep"`, any other result, empty utterance, or window timeout → `keepGoing()`. (Unrecognised speech is treated like silence rather than re-prompting; one fewer loop.)
+
+`keepGoing()`: `quiz = { queue: [...missed.values()], asked: new Set(), left: 5 }` when `missed` is non-empty, then `finishTurn()`. `finishTurn()` already asks the queue and resumes at the end; `packEnded` makes the `content-ended` handler ignore the repeat event when `resume()` finds the pack exhausted, so after the quiz the session simply stops (state PLAY, silence), as D8 specifies. If the pack had not ended (spoken "end session" mid-pack), it resumes the lesson after the quiz.
+
+`newSession()`: clear `stats`, `quiz`, `skippedQuizIds`, `packEnded`; `send("drill_done")`; `adapter.drill.onResume?.()` (thread cleared); `saveSession()`; `void player.seek(null)`. `AudioPlayer.seek` already stops, asks `ContentSource.seek(position)` and plays. Contract made explicit in `types.ts`: `seek(null)` means "from the beginning". `CoachContentSource.seek` already does that for any non-number position (index 0), so the coach needs no code for it. FSRS cards are not touched (`reviewStore` is not cleared).
+
+`dispose()` also clears the new flags and stats.
+
+Coach handler side: with `context.sessionPrompt`, before anything else, `/new session|start over|from the (start|beginning)/` → `{ responseText: "Starting a new session.", sessionAction: "new" }`; otherwise `{ responseText: "Okay.", sessionAction: "keep" }`. `main.ts` passes `sessionReview: true` (the only wiring change in the browser code).
+
+## P2.8 Timing sketch
+
+```
+D7 — model drives the loop
+  DRILL: handle("so does that mean… ?") → agent {text, action:"hold"}      → speak → 6 s window (D1)
+         handle("test me on what we just talked about") → agent {action:"quiz", items:[…2]}
+              → quizNow → cards upserted → ask, grade, ask, grade → resume
+         handle("ok got it") → agent {text:"", action:"continue"} → facts queued as cards → resume
+         handle("skip this one") → agent {action:"skip"} → contentChanged → next segment
+  "carry on" / "repeat that" / "test me" → control phrase, no network
+
+D8 — end of pack
+  PLAY ─ last chunk-ended ─ afterChunkEnded (due card? ask it first, as today) ─ resume() ─ next()==null
+       ─ content-ended ─ review_due ─ DRILL: speak "You answered 5, 3 right. Missed: …. Keep going, or start a new session?"
+       ├─ "keep going" / silence 6 s → quiz missed (≤5) → pack ended → stop in PLAY
+       └─ "new session" → stats cleared, thread cleared, seek(null) → first segment plays (cards kept)
+```
+
+## P2.9 Error and edge handling
+
+- Agent call fails, times out, 503, 400 from an old Worker, or malformed JSON → `null` → existing offline tail. No double network attempt.
+- Unknown action → `hold`; hold with empty `text` → `continue` (nothing to wait on).
+- Model returns `quiz` with items while the segment has facts: items win; no mixing, keeps the quiz about what was discussed.
+- Spoken "end session" during a quiz question is graded as that question's answer (review turns bypass control phrases). Accepted limitation.
+- `content-ended` also fires for an empty source at start; with `sessionReview` on that produces the "no questions yet" review once. Accepted (an empty pack is a content bug).
+- Stale turns: every new async continuation uses the existing `myTurn !== turn` guard.
+- Spend: the Worker records spend for `agent` through the same write as the other modes, so the monthly cap still applies.
+
+## P2.10 Testing strategy (maps to D9)
+
+- Worker (`../ai-side-hustle/products/wp-alt-plugin/worker/worker.test.mjs`, `node --test`): golden request bodies for `feedback`, `question`, and a `/v1/alt` image call (written first against the current code); `agent` happy path (system text, schema, 400 tokens, `{text, action, items}` out, spend increased); unknown action → `hold`; `items` dropped unless `quiz`, capped at 3; bad mode still 400; no/wrong token still 401 with no model call; cap still 503.
+- `server.test.ts`: `coachAgent` proxy and direct requests; `coach()` for `agent` still `null`; existing `feedback`/`question` assertions unchanged.
+- `agent.test.ts` (new): `parseAgentReply` table (valid, only `{text}`, unknown action, non-string text, bad items, >3 items, items with non-quiz).
+- `coach.test.ts`: each action → expected `DrillResult`; control phrases make zero `fetch` calls; REPEAT/NEXT/TEST_ME/end-session only ≤ 6 words; agent `null` → offline tail with exactly one failed attempt; thread carries agent turns; quiz item ids stable. Existing Part 1 tests that assert `mode: "question"` in the captured body are updated to `"agent"` (an expected edit, listed in the task).
+- Skeleton `session-review.test.ts` (new): stats from `rate()`; `buildSessionReview` counts, ≤ 3 names, "and N more", zero-question text; `content-ended` → spoken review + prompt; "keep" quizzes missed then stops at pack end; "new" resets position and stats, keeps cards, clears thread via `onResume`; silence = keep; `sessionReview` off → no review, existing suites unchanged.
+- Human check once with headphones: free-form question, "test me on what we just talked about", "skip", "end session", "new session".
+
+## P2.11 Open decisions and things not verified
+
+- Missed-card "name": cards only have `question`/`answer`, so the review speaks the first 8 words of the question. A proper short label would need a `label` on pack facts; not done to stay minimal. Say so if you want it.
+- I read `worker.js`, `types.ts`, `skeleton.ts`, `audio-player.ts`, `content.ts`, `drill.ts`, `thread.ts`, `server.mjs`; I did not read `main.ts`, `review-store.ts`, `packs.ts`, or the existing tests. Tasks name the places to check: `main.ts` option wiring, and that `reviewStore.upsert` on an existing id does not reset its FSRS state (the fact-card path already relies on this today).
+- The Worker prompt for `question` is still the old text (D3 in the Worker is out of scope); `agent` carries the D3 behaviour on its own.

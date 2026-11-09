@@ -70,3 +70,7 @@ export type { Snapshot } from "./session-store.js";
 // ---- Review store ----
 export { ReviewStore, Rating } from "./review-store.js";
 export type { Card, Grade } from "./review-store.js";
+
+// ---- Session review ----
+export { buildSessionReview } from "./session-review.js";
+export type { SessionStats } from "./session-review.js";

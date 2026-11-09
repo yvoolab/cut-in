@@ -5,8 +5,9 @@
  * T5 (R1)
  *
  * Events fired on the provided EventTarget:
- *   "chunk-ended"  — a chunk finished playing; orchestrator loads the next one.
- *   "player-error" — an unrecoverable error occurred (detail: Error).
+ *   "chunk-ended"   — a chunk finished playing; orchestrator loads the next one.
+ *   "content-ended" — the source has no more chunks (drill-down D8).
+ *   "player-error"  — an unrecoverable error occurred (detail: Error).
  */
 
 import type {
@@ -149,7 +150,11 @@ export class AudioPlayer {
     }
 
     if (chunk == null) {
-      // Source exhausted — nothing more to play.
+      // Source exhausted — nothing more to play. Tell the orchestrator
+      // (drill-down D8: session review at the end of the pack).
+      if (!this._paused && !this._disposed) {
+        this._events.dispatchEvent(new CustomEvent("content-ended"));
+      }
       return;
     }
     this._current = chunk;

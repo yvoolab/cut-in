@@ -63,3 +63,85 @@ _Test: `apps/coach/src/__tests__/server.test.ts` — with a key and a stub fetch
 **DD-T9** — [ ] Full run: `npm test` (all existing 70 tests plus the new ones pass) and the TypeScript build. Then the one-time human check with headphones (ask → follow-up on a word in the answer → "test me" → answer → lesson resumes; ask then stay silent for 6 s → lesson resumes). Record the result in the PR description; if the proxy is in use, note that D3 depends on the Worker's own prompt.
 _Req: D5, D6_
 _Test: `npm test`; manual headphones check_
+
+---
+---
+
+# Part 2 — the model decides (D7) and session review (D8)
+
+Design: `design.md` Part 2 (P2.1–P2.11). Requirement IDs D7–D9 refer to `requirements.md` Part 2.
+
+**Two repos.** DD-T10 and DD-T11 edit the real Worker in the `ai-side-hustle` repo:
+`../ai-side-hustle/products/wp-alt-plugin/worker/worker.js` and its tests `../ai-side-hustle/products/wp-alt-plugin/worker/worker.test.mjs` (paths relative to this repo's root; run `node --test worker.test.mjs` inside that directory). They are committed in that repo. `.worker-ref/` here is a read-only copy: never edit it; refresh it from the real files after DD-T11. Deploying the Worker (`wrangler deploy`) is a manual step done before using `COACH_PROXY_URL` with agent mode; until then the client falls back offline, nothing breaks.
+
+**Order.** T10 → T11 → T12 (server) → T13 → T14 (client, uses stubs, independent of deployment). T15 → T16 → T17 → T18 (skeleton, D8) → T19 (coach side of D8) → T20 (verification). The D7 chain (T10–T14) and the D8 chain (T15–T18) are independent of each other; T19 needs T14 and T18.
+
+After every task: in this repo `npm test` and the TypeScript build stay green; for T10/T11 `node --test worker.test.mjs` in the Worker directory stays green. No new npm dependencies.
+
+---
+
+## Worker (other repo)
+
+**DD-T10** — [ ] Pin current behaviour first. In `../ai-side-hustle/products/wp-alt-plugin/worker/worker.test.mjs` add golden tests that pass against the **unchanged** `worker.js`: (a) `/v1/coach` mode `feedback` and mode `question` — the full captured Anthropic request body (`model`, `max_tokens` 300, `system` array text, `thinking`, `output_config` incl. the `{text}` schema, `messages`) deep-equals a literal recorded from the current code; (b) one `/v1/alt` call (`langs: ["en"]`, decorative false, no review pass) — captured request body and the JSON response deep-equal literals. No change to `worker.js`.
+_Req: D7, D9_
+_Test: `node --test worker.test.mjs` green before and after DD-T11 with these tests untouched_
+
+**DD-T11** — [ ] Add `agent` mode to `/v1/coach` in `../ai-side-hustle/products/wp-alt-plugin/worker/worker.js` as in design P2.2/P2.3: new constants `AGENT_SYSTEM`, `AGENT_SCHEMA` and a small `normaliseAgent(out)`; validation accepts `mode === "agent" || Object.hasOwn(COACH_SYSTEM, mode)`; for `agent` call `claude(env, AGENT_SYSTEM, content, AGENT_SCHEMA, 400)` and return `normaliseAgent(out)` (`text` ≤ 600; unknown `action` → `"hold"`; `items` only for `quiz`, valid `{q,a}` strings ≤ 200, max 3, omitted when empty); the existing spend write runs for both paths. `COACH_SYSTEM`, the `feedback`/`question` call (schema, `content`, 300 tokens) and the `{ text }` response, and everything for `/v1/alt` (`generate`, `SYSTEM`, `REVIEW`, `clip`, `status`) stay byte-identical: the git diff has no hunk outside the new constants and the `/v1/coach` branch. Then copy the two files over `.worker-ref/` in this repo (reference only).
+_Req: D7, D9_
+_Test: `worker.test.mjs` — (a) agent happy path: Anthropic body uses the agent system text, `AGENT_SCHEMA`, `max_tokens` 400; response `{text, action, items}`; spend counter increased; (b) model returns unknown action → `hold`; (c) `items` with a non-`quiz` action are dropped, 5 items → 3, entries missing `a` removed; (d) no/wrong token → 401 and no model call; spend at cap → 503; mode `"nope"` still 400; (e) the DD-T10 golden tests pass unchanged; (f) prompt contains the key phrases ("hold", "continue", "quiz", "repeat", "skip", "no idea")_
+
+---
+
+## Local server
+
+**DD-T12** — [x] In `server.mjs` add `AGENT_SYSTEM` (same text as the Worker), `AGENT_SCHEMA`, `normaliseAgent` (same rules as the Worker) and exported `coachAgent(body, fetchFn, key, proxy)` returning `{ text, action, items? } | null`: proxy path posts `{ mode: "agent", utterance, context }` (each ≤ 2000) to `${url}/v1/coach` with the bearer token; direct path posts to Anthropic with `system: AGENT_SYSTEM`, `max_tokens: 400`, `output_config: { format: { type: "json_schema", schema: AGENT_SCHEMA } }` and parses the first text block; any failure → `null`. In the HTTP handler, `mode === "agent"` → `coachAgent` → 200 with the JSON object, else 503 empty. `SYSTEM`, `coach()` and its other callers are not touched.
+_Req: D7_
+_Test: `apps/coach/src/__tests__/server.test.ts` — direct path request carries the agent system text, schema and 400 tokens, no caller-supplied system; proxy path forwards `mode: "agent"` with the bearer token; normalisation (unknown action, items only for quiz, cap 3); malformed JSON / non-ok / no key → `null`; `coach({ mode: "agent", … })` still returns `null`; the existing `feedback`/`question` assertions pass unchanged_
+
+---
+
+## Coach app: model-chosen action
+
+**DD-T13** — [x] Add `apps/coach/src/agent.ts` with `AgentAction`, `AgentReply`, pure `parseAgentReply(raw)` and `askAgent(fetchFn, { utterance, context }, timeoutMs = 3000)` (POST `/api/coach` with `mode: "agent"`, abort on timeout, `null` on any failure). Rules: non-object or non-string `text` → `null`; missing/unknown `action` → `"hold"`; `items` only for `quiz`, entries need non-empty string `q` and `a`, max 3, omitted if none.
+_Req: D7, D9_
+_Test: `apps/coach/src/__tests__/agent.test.ts` — valid reply for each action; `{ text }` only → `hold`; unknown action → `hold`; `text` missing/non-string → `null`; items for non-quiz dropped; bad entries filtered; more than 3 → 3; `askAgent` returns `null` on non-ok, thrown fetch, abort at timeout, and when `fetchFn` is undefined_
+
+**DD-T14** — [x] In `apps/coach/src/drill.ts`, revise mode: (1) give `REPEAT` the same ≤ 6-word limit as `NEXT`/`TEST_ME`; (2) after the control phrases, send every other utterance to `askAgent` with `context: packContext(seg.text, this.thread)`; (3) map the reply per design P2.5: `hold` → `holdForFollowUp` (empty text → treated as `continue`); `continue` → `reviewItems` = segment facts with the existing ids (none if no facts); `quiz` → `quizNow` = model items (id `${pack.id}:ai:${slug(q)}`, slug lowercase alphanumerics/dashes ≤ 40) else segment facts else none; `repeat` → `responseText = [text, seg.text].filter(Boolean).join(" ")` with `contentChanged: true`; `skip` → `contentChanged: true`; push `{ learner, coach: text }` on the thread when `text` is non-empty; (4) a `null` reply goes straight to the existing offline tail without calling `question` (one attempt only). Interview mode and review answers unchanged. Update the Part 1 tests in `coach.test.ts` that assert `mode: "question"` in the captured body to `"agent"` (their stub replies of `{ text }` parse as `hold`, so their other assertions hold).
+_Req: D7, D5, D9_
+_Test: `coach.test.ts` — one case per action asserting the exact `DrillResult` fields; control phrases (`carry on`, `repeat that`, `test me`) make zero `fetch` calls; a 9-word sentence containing "repeat" goes to the model; `null` reply → offline tail, `fetch` called once; second agent call's `context` contains the first turn; "test me on what we just talked about" → `quiz` with 2 model items yields `quizNow` ids stable across two calls with the same question; `quiz` without items uses facts; `quiz` with neither returns no `quizNow`; interview mode never calls agent_
+
+---
+
+## Skeleton: session statistics and review (D8)
+
+**DD-T15** — [x] Types and pure pieces, no behaviour change. In `types.ts`: `DrillResult.sessionAction?: "end" | "keep" | "new"`, `DrillContext.sessionPrompt?: boolean`, and document on `ContentSource.seek` that `null` means "from the beginning". In `skeleton.ts`: `SkeletonOptions.sessionReview?: boolean` (default false, read nowhere yet); change `rate(id, grade)` to `rate(card, grade)` (its three call sites already hold the card) and keep `stats = { asked, right, missed: Map<id, ReviewItem> }` (right = grade ≥ 3; a later right answer removes the card from `missed`). New `skeleton/src/session-review.ts` with pure `buildSessionReview({ asked, right, missed })` (counts, ≤ 3 names each = first 8 words of the question, "and N more", zero-question text) exported from `index.ts`.
+_Req: D8, D9_
+_Test: `skeleton/src/__tests__/session-review.test.ts` — `buildSessionReview`: "5 asked, 3 right, 2 missed" text with both names; 5 missed → 3 names and "and 2 more"; nothing missed; zero asked; long question truncated to 8 words. Existing skeleton suites pass unchanged (`rate` refactor is internal)_
+
+**DD-T16** — [x] Spoken trigger. In `handleDrillTurn`, when `sessionReview` is on and the result has `sessionAction === "end"`, call new `startSessionReview()`: `++turn`, set `pendingSessionPrompt`, speak `buildSessionReview(stats) + " Keep going, or start a new session?"`, stale guard (`myTurn !== turn || state !== "DRILL"`), then `armAnswerWindow(myTurn, followUpMs, keepGoing)` (`keepGoing` is a stub that just calls `finishTurn()` until DD-T18). With `sessionReview` off, `sessionAction` is ignored and the result is treated as an ordinary result.
+_Req: D8_
+_Test: `session-review.test.ts` — after a quiz with 3 right/2 wrong, a handler result `{ responseText: "", sessionAction: "end" }` speaks the review text then the prompt; state stays `DRILL`; recognition starts before any `speechstart`; with `sessionReview` off nothing extra is spoken and playback resumes as today_
+
+**DD-T17** — [x] Pack end trigger. In `audio-player.ts` dispatch `new CustomEvent("content-ended")` on the shared event target where `_playNext` currently returns silently for a `null` chunk. In `skeleton.ts` add a `packEnded` flag and a listener: if `sessionReview` is on, `state === "PLAY"` and not `packEnded`, set it, `send("review_due")` and call `startSessionReview()`. Clear the flag on `dispose()`.
+_Req: D8_
+_Test: `session-review.test.ts` — a source with two chunks: after the second `chunk-ended` (no due card) the review is spoken once, state `DRILL`; with a due card the card is asked first and the review follows after it; a second `content-ended` is ignored; `sessionReview` off → no review; `audio-player` suite and `integration.test.ts` unchanged (the extra event has no listener)_
+
+**DD-T18** — [x] Keep going, new session, silence. In `handleDrillTurn` read and clear `pendingSessionPrompt` and pass `{ sessionPrompt: true }` in the handler context; an empty utterance, the window timeout, `sessionAction: "keep"`, or any other result → `keepGoing()`; `sessionAction: "new"` → speak the response, then `newSession()`. `keepGoing()`: if `stats.missed` is non-empty set `quiz = { queue: [...missed.values()], asked: new Set(), left: 5 }`, then `finishTurn()` (existing code asks the queue, then resumes; when the pack has ended `resume()` finds nothing and the session stops in `PLAY`). `newSession()`: clear `stats`, `quiz`, `skippedQuizIds`, `packEnded`; `send("drill_done")`; `adapter.drill.onResume?.()`; `saveSession()`; `void player.seek(null)`. `reviewStore` is not cleared. `dispose()` clears stats/flags.
+_Req: D8, D9_
+_Test: `session-review.test.ts` — (a) "keep" with 2 missed: both asked in order, each rated, then (pack ended) no further chunk and no second review; (b) "keep" mid-pack (spoken end) resumes the lesson after the quiz; (c) "new": stats cleared, `onResume` once, content source `seek(null)` called and the first chunk plays again, FSRS cards still in the review store; (d) 6 s silence behaves as keep; (e) a barge-in answer "start over" reaches the handler with `{ sessionPrompt: true }`; (f) nothing missed + keep at pack end: no quiz, stops_
+
+---
+
+## Coach app: session phrases and wiring
+
+**DD-T19** — [x] In `apps/coach/src/drill.ts` add, as control phrases checked before interview/revise branching and after `review`: `END_SESSION = /\b(end (the |this )?session|how did i do)\b/i`, ≤ 6 words → `{ responseText: "", sessionAction: "end" }`; and when `context.sessionPrompt` is set, before everything else: `/new session|start over|from the (start|beginning)/i` → `{ responseText: "Starting a new session.", sessionAction: "new" }`, otherwise `{ responseText: "Okay.", sessionAction: "keep" }`. Neither calls the model. In `apps/coach/src/main.ts` pass `sessionReview: true` to `createSkeleton` (read `main.ts` first; this is the only wiring change). Check that `CoachContentSource.seek(null)` restarts at segment 0 (it does today: non-number position → index 0) and that upserting an existing fact id does not reset its FSRS state.
+_Req: D8, D9_
+_Test: `coach.test.ts` — "end session", "how did I do" return `sessionAction: "end"` with zero `fetch` calls, in both modes; a 10-word sentence containing "end session" is not swallowed; with `sessionPrompt`: "keep going" → `keep`, "new session" and "start over" → `new`, "hmm" → `keep`, none calls `fetch`; `apps/coach/src/__tests__/` content test: `seek(null)` then `next()` returns segment 0; `review-store.test.ts` (or an added case): upserting a rated card id again keeps its due date/state_
+
+---
+
+## Verification
+
+**DD-T20** — [ ] Full run in this repo: `npm test` (all existing tests plus Part 1 and Part 2 additions) and the TypeScript build. Full run in the Worker repo: `node --test worker.test.mjs` in `../ai-side-hustle/products/wp-alt-plugin/worker/`; confirm in that repo's `git diff` that no hunk touches `/v1/alt`, `generate`, `SYSTEM`, `REVIEW`, `COACH_SYSTEM` or the `feedback`/`question` call. Confirm `.worker-ref/` matches the committed Worker files. Then the one-time human check with headphones: ask a free-form question → follow up on a word → "test me on what we just talked about" → answer → "skip this part" → "end session" → hear the review → "keep going" → missed cards asked → run to the pack end → hear the review → "new session" → pack restarts. Also once with `COACH_PROXY_URL` unset and no key to confirm the offline path (D5). Record results in the PR description of each repo, and note that the Worker must be deployed before agent mode works through the proxy.
+_Req: D9_
+_Test: `npm test`; `node --test worker.test.mjs`; manual headphones check_

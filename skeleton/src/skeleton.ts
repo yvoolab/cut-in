@@ -14,10 +14,12 @@ import { ASR } from "./asr.js";
 import { transition } from "./state-machine.js";
 import { SessionStore } from "./session-store.js";
 import { ReviewStore, Rating } from "./review-store.js";
+import { buildSessionReview } from "./session-review.js";
 
 import type {
   AppAdapter,
   AppState,
+  DrillContext,
   ReviewItem,
   SkeletonController,
   IAudioContext,
@@ -57,6 +59,11 @@ export interface SkeletonOptions {
    * sets `holdForFollowUp`. Default: 6000 ms
    */
   followUpMs?: number;
+  /**
+   * Speak a session review (counts + missed cards) when the content ends or
+   * the handler returns `sessionAction: "end"`. Default: false (D8).
+   */
+  sessionReview?: boolean;
   /** Called after every state change (for a UI state label). */
   onStateChange?: (state: AppState) => void;
   /** Called with what the user said and what the coach said back. */
@@ -110,6 +117,7 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     cancelSpeech,
     reviewTimeoutMs = 8000,
     followUpMs = 6000,
+    sessionReview = false,
     onStateChange,
     onTranscript,
     asrFallbackBaseUrl,
@@ -176,6 +184,16 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
    */
   const skippedQuizIds = new Set<string>();
 
+  /**
+   * D8: session statistics. `missed` holds the cards whose latest rating this
+   * session was wrong (a later right answer removes the card again).
+   */
+  const stats = { asked: 0, right: 0, missed: new Map<string, ReviewItem>() };
+  /** D8: the "keep going or start a new session?" question is open. */
+  let pendingSessionPrompt = false;
+  /** D8: the content source ran out and the review was already started. */
+  let packEnded = false;
+
   function send(event: Parameters<typeof transition>[1]): void {
     try {
       state = transition(state, event);
@@ -190,9 +208,16 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     reviewTimer = null;
   }
 
-  function rate(id: string, grade: number): void {
+  function rate(card: ReviewItem, grade: number): void {
+    stats.asked++;
+    if (grade >= 3) {
+      stats.right++;
+      stats.missed.delete(card.id);
+    } else {
+      stats.missed.set(card.id, { id: card.id, question: card.question, answer: card.answer });
+    }
     try {
-      reviewStore.rate(id, grade as Rating);
+      reviewStore.rate(card.id, grade as Rating);
     } catch {
       // Unknown card — non-fatal.
     }
@@ -287,15 +312,31 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     void afterChunkEnded();
   });
 
+  // ---- Content exhausted → session review (D8) ----
+  bus.addEventListener("content-ended", () => {
+    if (!sessionReview || state !== "PLAY" || packEnded) return;
+    packEnded = true;
+    send("review_due");
+    void startSessionReview();
+  });
+
   async function handleDrillTurn(myTurn: number): Promise<void> {
     const utterance = ((await transcript) ?? "").trim();
     if (myTurn !== turn) return;
     transcript = null;
     const review = pendingReview;
     pendingReview = null;
+    // D8: the prompt (if any) is consumed by this turn.
+    const sessionPrompt = pendingSessionPrompt;
+    pendingSessionPrompt = false;
 
     if (utterance.length === 0) {
-      if (review != null) rate(review.id, Rating.Again);
+      if (sessionPrompt) {
+        // D8: silence after the review prompt behaves like "keep going".
+        keepGoing();
+        return;
+      }
+      if (review != null) rate(review, Rating.Again);
       endQuiz(); // D4: an empty answer cancels the quiz
       finishTurn();
       return;
@@ -304,17 +345,20 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     onTranscript?.("you", utterance);
     let responseText = "";
     let hold = false;
+    let endSession = false;
+    let newSess = false;
     try {
-      const result = await adapter.drill.handle(
-        utterance,
-        review != null ? { review } : undefined,
-      );
+      const context: DrillContext | undefined =
+        review != null ? { review } : sessionPrompt ? { sessionPrompt: true } : undefined;
+      const result = await adapter.drill.handle(utterance, context);
       if (myTurn !== turn) return;
       responseText = result.responseText;
       hold = result.holdForFollowUp === true;
+      endSession = sessionReview && review == null && !sessionPrompt && result.sessionAction === "end";
+      newSess = sessionPrompt && result.sessionAction === "new";
       for (const item of result.reviewItems ?? []) reviewStore.upsert(item);
       if (result.contentChanged === true) player.dropCurrent();
-      if (review != null) rate(review.id, result.grade ?? Rating.Good);
+      if (review != null) rate(review, result.grade ?? Rating.Good);
       const quizItems = result.quizNow ?? [];
       if (quizItems.length > 0) {
         // D4: "test me" — upsert the items and queue them in order.
@@ -328,6 +372,8 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     } catch {
       responseText = "";
       hold = false;
+      endSession = false;
+      newSess = false;
     }
 
     if (responseText.length > 0) {
@@ -336,7 +382,14 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     }
     // The user may have barged in while we were speaking.
     if (myTurn !== turn || state !== "DRILL") return;
-    if (hold && review == null && quiz == null) {
+    if (endSession) {
+      // D8: spoken "end session" — read the review, then ask keep/new.
+      void startSessionReview();
+    } else if (sessionPrompt) {
+      // D8: answer to "keep going or new session?" — anything but "new" keeps going.
+      if (newSess) newSession();
+      else keepGoing();
+    } else if (hold && review == null && quiz == null) {
       // D1: stay in DRILL and keep listening for a follow-up.
       armAnswerWindow(myTurn, followUpMs, finishTurn);
     } else {
@@ -415,10 +468,66 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     // T-T5: recognition starts immediately after the question TTS finishes.
     // Timeout (case b): rate the card Again, cancel any quiz and finish.
     armAnswerWindow(myTurn, reviewTimeoutMs, () => {
-      rate(card.id, Rating.Again);
+      rate(card, Rating.Again);
       endQuiz();
       finishTurn();
     });
+  }
+
+  /**
+   * D8: speak the session review followed by "keep going or new session?",
+   * then open an answer window. State is already DRILL when this is called.
+   */
+  async function startSessionReview(): Promise<void> {
+    const myTurn = ++turn;
+    // Set before speaking: the learner may answer before the prompt ends.
+    pendingSessionPrompt = true;
+    const text =
+      `${buildSessionReview({ asked: stats.asked, right: stats.right, missed: stats.missed.values() })}` +
+      " Keep going, or start a new session?";
+    onTranscript?.("coach", text);
+    await speak(text).catch(() => undefined);
+    if (myTurn !== turn || state !== "DRILL") return;
+    armAnswerWindow(myTurn, followUpMs, keepGoing);
+  }
+
+  /**
+   * D8: continue after the review. Missed cards are quizzed first (max 5);
+   * finishTurn() then resumes playback. When the pack has already ended,
+   * resume() finds nothing and the session simply stops.
+   */
+  function keepGoing(): void {
+    pendingSessionPrompt = false;
+    if (stats.missed.size > 0) {
+      quiz = {
+        queue: [...stats.missed.values()].map((c) => ({ id: c.id, question: c.question, answer: c.answer })),
+        asked: new Set<string>(),
+        left: QUIZ_MAX_QUESTIONS,
+      };
+    }
+    finishTurn();
+  }
+
+  /** D8: reset session state and restart the content from the beginning. FSRS cards are kept. */
+  function newSession(): void {
+    pendingSessionPrompt = false;
+    stats.asked = 0;
+    stats.right = 0;
+    stats.missed.clear();
+    quiz = null;
+    skippedQuizIds.clear();
+    packEnded = false;
+    send("drill_done");
+    try {
+      adapter.drill.onResume?.();
+    } catch {
+      // App hook failure must not stop playback.
+    }
+    saveSession();
+    void player
+      .seek(null)
+      .catch(() => undefined)
+      .then(() => saveSession());
   }
 
   // ---- Session helpers ----
@@ -465,6 +574,11 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     dispose(): void {
       clearReviewTimer();
       quiz = null;
+      packEnded = false;
+      pendingSessionPrompt = false;
+      stats.asked = 0;
+      stats.right = 0;
+      stats.missed.clear();
       turn++;
       send("reset");
       player.dispose();

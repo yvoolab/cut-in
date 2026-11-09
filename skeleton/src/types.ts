@@ -43,7 +43,10 @@ export type AudioChunk = string | AudioBuffer | TextChunk;
 export interface ContentSource {
   /** Return the next audio chunk, or null when the source is exhausted. */
   next(): Promise<AudioChunk | null>;
-  /** Seek to a previously snapshotted position. */
+  /**
+   * Seek to a previously snapshotted position. `null` means "from the
+   * beginning" (used when the learner starts a new session).
+   */
   seek(position: unknown): Promise<void>;
   /** Return an opaque, JSON-serialisable snapshot of the current position. */
   snapshot(): unknown;
@@ -75,12 +78,20 @@ export interface DrillResult {
    * first), then any other due cards, then resume. (drill-down D4)
    */
   quizNow?: ReviewItem[];
+  /**
+   * Session review (only honoured when `sessionReview` is on). (drill-down D8)
+   *  - "end":  speak the session review now.
+   *  - "keep" / "new": the learner's answer to "keep going or new session?".
+   */
+  sessionAction?: "end" | "keep" | "new";
 }
 
 /** Extra context for a drill turn. */
 export interface DrillContext {
   /** Set when the user is answering a due review prompt. */
   review?: ReviewItem;
+  /** Set while the "keep going or start a new session?" question is open. */
+  sessionPrompt?: boolean;
 }
 
 /**

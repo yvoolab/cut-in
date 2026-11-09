@@ -104,6 +104,7 @@ startBtn.addEventListener("click", async () => {
     sessionStorage: storage,
     reviewStorage: storage,
     eventBus: bus,
+    sessionReview: true,
     onStateChange: (s) => {
       state = s;
       stateEl.textContent = s;

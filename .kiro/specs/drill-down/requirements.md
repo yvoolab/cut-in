@@ -22,3 +22,26 @@ Without a key or proxy: D1 and D4 still work (D4 uses the segment facts); questi
 
 ## D6 Verification
 Unit tests SHALL cover: hold after an answer and resume after 6 s silence; resume on "carry on"; thread turns present in `context` and capped at 2000 chars; thread cleared on resume; "test me" asks the segment facts immediately and resumes after the last one; apps without `holdForFollowUp` unchanged. Existing tests SHALL keep passing. Real-voice check of the full loop is done once by a human with headphones.
+
+---
+
+# Part 2 — the model decides (D7) and session review (D8)
+
+Added 2026-11-09 after testing Valence's Nadia: a coach feels flexible because every free-form utterance is interpreted by the model, not matched against fixed phrases. D1–D6 stay as the machinery; D7 lets the model drive it. Contract change is allowed here: the Worker gains one mode.
+
+## D7 Model-chosen action
+WHEN the learner says something in revise mode that is not a short control phrase (REPEAT / NEXT / TEST_ME regexes, ≤ 6 words — these stay instant, no model call) THE SYSTEM SHALL send it to the model in a new mode `agent` with the packed thread context (D2), and the model SHALL return `{ say, action, items? }`:
+- `say`: what the coach speaks, ≤ 2 short sentences (may be empty for `continue`).
+- `action`: one of `hold` (answered; wait for a follow-up, D1), `continue` (resume playback), `quiz` (test now, D4), `repeat` (re-read the current segment), `skip` (move to the next segment).
+- `items` (only with `quiz`): 1–3 `{ q, a }` drawn from the thread or the segment, so "test me on what we just talked about" quizzes the drilled-down terms. Without items, `quiz` uses the segment facts.
+The client SHALL validate the reply (unknown action → `hold`; malformed → offline path). Server side, the Worker and the local `server.mjs` SHALL both accept `mode: "agent"` with the same request shape `{ mode, utterance, context }` and return `{ text, action, items? }` using a JSON schema; `feedback` and `question` responses are unchanged. The caller still never sends a system prompt.
+
+## D8 Session review
+A session runs from Start until the pack's last segment ends, or until the learner says "end session" / "how did I do". THE SYSTEM SHALL then speak a short review: how many questions were asked, how many right, and the missed ones by name (≤ 3 named, "and N more"). It SHALL then ask "Keep going, or start a new session?":
+- "keep going" / "continue": quiz the missed cards of this session now (D4 queue), then resume (if the pack has ended, stop after the quiz).
+- "new session" / "start over": clear the session statistics and the thread, restart the pack from its first segment; FSRS cards are kept.
+- silence for the follow-up window: same as "keep going".
+Session statistics are counted in the skeleton from `rate()` calls (generic, so the storybook can ignore them); the review text is built locally, no model call needed.
+
+## D9 Verification
+Unit tests SHALL cover: each D7 action mapped to the right skeleton behaviour; control phrases make no model call; malformed or unknown model replies fall back safely; quiz items from the model become review cards; Worker `agent` mode validated and schema-checked, `feedback`/`question` byte-identical, spend still recorded; D8 review text (counts, ≤ 3 names), "keep going", "new session" (position reset, cards kept), and silence. Existing tests keep passing.
