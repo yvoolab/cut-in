@@ -45,3 +45,19 @@ Session statistics are counted in the skeleton from `rate()` calls (generic, so 
 
 ## D9 Verification
 Unit tests SHALL cover: each D7 action mapped to the right skeleton behaviour; control phrases make no model call; malformed or unknown model replies fall back safely; quiz items from the model become review cards; Worker `agent` mode validated and schema-checked, `feedback`/`question` byte-identical, spend still recorded; D8 review text (counts, ≤ 3 names), "keep going", "new session" (position reset, cards kept), and silence. Existing tests keep passing.
+
+---
+
+# Part 3 — Radio mode (D10)
+
+Added 2026-11-09 (product owner): what makes Radio Coach different from turn-based AI coaches is that it keeps playing when you don't talk to it. Upload your own material, let it loop like a podcast for repetition, or fall asleep to it. The coach is still one sentence away.
+
+## D10 Radio mode
+- A "Radio" toggle on the coach page (default off, remembered per browser). WHEN on THE SYSTEM SHALL NOT ask review questions at chunk end and SHALL NOT run the D8 session review; at the end of the pack it SHALL start again from the first segment (loop), indefinitely.
+- Barge-in still works in Radio mode: speaking pauses, the coach answers (D7, including "test me"), then Radio resumes.
+- A sleep timer: off / 15 / 30 / 60 min. When it expires THE SYSTEM SHALL fade the speech volume out over ~10 s and stop (PAUSED), and stop listening to the microphone.
+- Upload: next to the notes box, a file input accepting `.txt` and `.md` (≤ 200 KB) that fills the notes box with the file's text; everything else about notes stays as today. No server upload — the file never leaves the browser.
+- Wording in the UI and README SHALL NOT claim that people learn while asleep; it is "listen on repeat" and "fall asleep to it".
+
+## D11 Verification
+Unit tests: Radio on → no review prompt at chunk end and no session review at pack end; pack loops to segment 0; barge-in answered then playback resumes; sleep timer stops playback and the VAD at expiry; file input rejects other types and > 200 KB and fills the notes box. Existing tests keep passing.

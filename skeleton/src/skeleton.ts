@@ -64,6 +64,12 @@ export interface SkeletonOptions {
    * the handler returns `sessionAction: "end"`. Default: false (D8).
    */
   sessionReview?: boolean;
+  /**
+   * Radio mode (D10), read live: when it returns true no review questions are
+   * asked at chunk end, no session review is spoken, and the content loops
+   * from the start when it ends. Barge-in still works. Default: off.
+   */
+  radio?: () => boolean;
   /** Called after every state change (for a UI state label). */
   onStateChange?: (state: AppState) => void;
   /** Called with what the user said and what the coach said back. */
@@ -125,6 +131,8 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     sessionStorage,
     reviewStorage,
   } = options;
+
+  const radioOn = (): boolean => options.radio?.() === true;
 
   // ---- Sub-systems ----
   // Use an injected event bus when provided (e.g. integration tests that need
@@ -193,6 +201,10 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
   let pendingSessionPrompt = false;
   /** D8: the content source ran out and the review was already started. */
   let packEnded = false;
+  /** D10: chunks finished since the last loop; stops an empty source looping forever. */
+  let chunksPlayed = 0;
+  /** D10: sleep() ran — microphone released, resume() is a no-op. */
+  let slept = false;
 
   function send(event: Parameters<typeof transition>[1]): void {
     try {
@@ -308,13 +320,25 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
   // ---- Chunk ended → review prompt or next chunk ----
   bus.addEventListener("chunk-ended", () => {
     if (state !== "PLAY") return;
+    chunksPlayed++;
     saveSession(); // listen-only users keep their place too
     void afterChunkEnded();
   });
 
-  // ---- Content exhausted → session review (D8) ----
+  // ---- Content exhausted → loop (Radio, D10) or session review (D8) ----
   bus.addEventListener("content-ended", () => {
-    if (!sessionReview || state !== "PLAY" || packEnded) return;
+    if (state !== "PLAY") return;
+    if (radioOn()) {
+      // Loop from the first segment, unless nothing played since the last loop.
+      if (chunksPlayed === 0) return;
+      chunksPlayed = 0;
+      void player
+        .seek(null)
+        .catch(() => undefined)
+        .then(() => saveSession());
+      return;
+    }
+    if (!sessionReview || packEnded) return;
     packEnded = true;
     send("review_due");
     void startSessionReview();
@@ -354,7 +378,8 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
       if (myTurn !== turn) return;
       responseText = result.responseText;
       hold = result.holdForFollowUp === true;
-      endSession = sessionReview && review == null && !sessionPrompt && result.sessionAction === "end";
+      endSession =
+        sessionReview && !radioOn() && review == null && !sessionPrompt && result.sessionAction === "end";
       newSess = sessionPrompt && result.sessionAction === "new";
       for (const item of result.reviewItems ?? []) reviewStore.upsert(item);
       if (result.contentChanged === true) player.dropCurrent();
@@ -447,7 +472,8 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
 
   // T12 — after each chunk ends, ask a due review question before new content.
   async function afterChunkEnded(): Promise<void> {
-    const due = reviewStore.nextDue(skippedQuizIds);
+    // D10: Radio mode never interrupts the stream with review questions.
+    const due = radioOn() ? null : reviewStore.nextDue(skippedQuizIds);
     if (due == null) {
       await player.resume().catch(() => undefined); // advance to next chunk
       return;
@@ -565,10 +591,28 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     },
 
     resume(): void {
-      if (state !== "PAUSED") return;
+      if (state !== "PAUSED" || slept) return;
       send("resume");
       vad.setActive(true);
       void player.resume();
+    },
+
+    sleep(): void {
+      if (state === "IDLE" || slept) return;
+      slept = true;
+      clearReviewTimer();
+      turn++; // stale continuations bail out
+      transcript = null;
+      pendingReview = null;
+      pendingSessionPrompt = false;
+      quiz = null;
+      player.pause(); // also cancels speech
+      asr.abort();
+      vad.dispose(); // releases the microphone
+      // Force PAUSED from any active state (the state machine only pauses from PLAY).
+      state = "PAUSED";
+      onStateChange?.(state);
+      saveSession();
     },
 
     dispose(): void {

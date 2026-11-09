@@ -145,3 +145,30 @@ _Test: `coach.test.ts` — "end session", "how did I do" return `sessionAction: 
 **DD-T20** — [ ] Full run in this repo: `npm test` (all existing tests plus Part 1 and Part 2 additions) and the TypeScript build. Full run in the Worker repo: `node --test worker.test.mjs` in `../ai-side-hustle/products/wp-alt-plugin/worker/`; confirm in that repo's `git diff` that no hunk touches `/v1/alt`, `generate`, `SYSTEM`, `REVIEW`, `COACH_SYSTEM` or the `feedback`/`question` call. Confirm `.worker-ref/` matches the committed Worker files. Then the one-time human check with headphones: ask a free-form question → follow up on a word → "test me on what we just talked about" → answer → "skip this part" → "end session" → hear the review → "keep going" → missed cards asked → run to the pack end → hear the review → "new session" → pack restarts. Also once with `COACH_PROXY_URL` unset and no key to confirm the offline path (D5). Record results in the PR description of each repo, and note that the Worker must be deployed before agent mode works through the proxy.
 _Req: D9_
 _Test: `npm test`; `node --test worker.test.mjs`; manual headphones check_
+
+---
+---
+
+# Part 3 — Radio mode (D10, D11)
+
+Design: `design.md` Part 3. Requirement IDs D10–D11 refer to `requirements.md` Part 3. No new dependencies.
+
+**DD-T21** — [x] Skeleton. `SkeletonOptions.radio?: () => boolean` (read live). When true: `afterChunkEnded` never asks a due card; the `content-ended` listener seeks to `null` (loop) instead of starting the session review, but only if a chunk finished since the last loop (an empty source cannot spin); a spoken `sessionAction: "end"` is ignored. New `SkeletonController.sleep()`: from any active state bump the turn, clear timers/quiz/pending prompts, pause the player (cancels speech), abort ASR, dispose the VAD (releases the microphone) and force `PAUSED`; afterwards `resume()` is a no-op.
+_Req: D10_
+_Test: DD-T22_
+
+**DD-T22** — [x] Skeleton tests in `skeleton/src/__tests__/radio.test.ts`: radio on → no review question with a due card, no session review, loop calls `seek(null)` and replays segment 0; radio off still asks the card; empty source does not loop; barge-in is answered and the interrupted chunk resumes with no review; `sleep()` → `PAUSED`, tracks stopped, later `speechstart`/`resume()` ignored; `sleep()` works while in `DRILL`.
+_Req: D11_
+_Test: `skeleton/src/__tests__/radio.test.ts`_
+
+**DD-T23** — [x] Coach app pure helpers in `apps/coach/src/radio.ts`: `loadNotesFile(file)` (only `.txt`/`.md`, ≤ 200 KB, read error reported; no network) and `startSleepTimer(minutes, { setVolume, stop })` (after `minutes`, 10 volume steps over ~10 s down to 0, then `stop()` once and volume restored; 0 = off; returns cancel).
+_Req: D10, D11_
+_Test: `apps/coach/src/__tests__/radio.test.ts` — accepted/rejected types, 200 KB boundary, read failure; fake timers: nothing before the delay, ~half volume after 5 s of fade, `stop` once at the end, 0 minutes and cancel never stop_
+
+**DD-T24** — [x] Wiring. `apps/coach/index.html`: Radio checkbox ("listen on repeat, no quizzes"), sleep select (Off/15/30/60), file input under the notes box (shown with the notes pack). `main.ts`: Radio state remembered in `localStorage` (`radio-coach:radio`) and passed as `radio: () => radioBox.checked`; the speech volume used by `say`; the sleep timer started on Start (cancelled on restart) and calling `controller.sleep()`; file text fills the notes box, errors are shown in the log. Wording says "listen on repeat", never that people learn while asleep (README wording to be checked at the human pass).
+_Req: D10_
+_Test: TypeScript build; manual check_
+
+**DD-T25** — [ ] Verification: `npm test` and the TypeScript build (not yet run when T21–T24 were written); then once with headphones: Radio on, let the pack loop, speak a question mid-loop, set a short sleep timer and hear the fade and stop. Check the README for any "learn while asleep" claim.
+_Req: D11_
+_Test: `npm test`; manual headphones check_

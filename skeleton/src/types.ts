@@ -134,6 +134,11 @@ export interface SkeletonController {
   pause(): void;
   /** Resume from PAUSED → PLAY. */
   resume(): void;
+  /**
+   * Stop from any active state: cancel speech and recognition, release the
+   * microphone and go to PAUSED. Not resumable; start a new skeleton. (D10)
+   */
+  sleep(): void;
   /** Tear down all resources. */
   dispose(): void;
 }

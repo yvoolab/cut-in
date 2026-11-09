@@ -11,10 +11,15 @@ import { SAMPLE_PACKS, type Pack } from "./packs.js";
 import { parseNotes } from "./notes.js";
 import { CoachContentSource } from "./content.js";
 import { CoachDrillHandler } from "./drill.js";
+import { loadNotesFile, startSleepTimer } from "./radio.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const packSel = $<HTMLSelectElement>("pack");
 const notes = $<HTMLTextAreaElement>("notes");
+const upload = $("upload");
+const fileIn = $<HTMLInputElement>("file");
+const radioBox = $<HTMLInputElement>("radio");
+const sleepSel = $<HTMLSelectElement>("sleep");
 const startBtn = $<HTMLButtonElement>("start");
 const pauseBtn = $<HTMLButtonElement>("pause");
 const talkBtn = $<HTMLButtonElement>("talk");
@@ -22,10 +27,15 @@ const resetBtn = $<HTMLButtonElement>("reset");
 const stateEl = $("state");
 const log = $("log");
 
+const RADIO_KEY = "radio-coach:radio";
+radioBox.checked = localStorage.getItem(RADIO_KEY) === "1";
+radioBox.addEventListener("change", () => localStorage.setItem(RADIO_KEY, radioBox.checked ? "1" : "0"));
+
 for (const p of SAMPLE_PACKS) packSel.add(new Option(p.title, p.id));
-packSel.add(new Option("My notes (paste below)", "notes"));
+packSel.add(new Option("My notes (paste or upload below)", "notes"));
 packSel.addEventListener("change", () => {
   notes.hidden = packSel.value !== "notes";
+  upload.hidden = notes.hidden;
 });
 
 /** localStorage namespaced per pack, so each pack resumes on its own. */
@@ -53,10 +63,14 @@ function currentPack(): Pack | null {
   return { ...parseNotes(notes.value), id: `notes-${(h >>> 0).toString(36)}` };
 }
 
+/** Speech volume; the sleep timer fades it out. */
+let volume = 1;
+
 function say(text: string): Promise<void> {
   return new Promise((resolve) => {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = "en-US";
+    u.volume = volume;
     u.onend = () => resolve();
     u.onerror = () => resolve(); // "interrupted" on barge-in
     speechSynthesis.speak(u);
@@ -70,8 +84,19 @@ function line(who: "you" | "coach", text: string): void {
   log.prepend(p);
 }
 
+// Upload: the file is read in the browser and never sent anywhere.
+fileIn.addEventListener("change", async () => {
+  const f = fileIn.files?.[0];
+  if (f == null) return;
+  const r = await loadNotesFile(f);
+  if (r.ok) notes.value = r.text;
+  else line("coach", r.error);
+  fileIn.value = "";
+});
+
 let controller: SkeletonController | null = null;
 let state: AppState = "IDLE";
+let cancelSleep: () => void = () => undefined;
 const bus = new EventTarget();
 
 type SRWindow = {
@@ -86,13 +111,16 @@ startBtn.addEventListener("click", async () => {
     return;
   }
   controller?.dispose();
+  cancelSleep();
   speechSynthesis.cancel();
+  volume = 1;
+  pauseBtn.disabled = false;
   const ctx = new AudioContext();
   const w = window as unknown as SRWindow;
   const SR = w.SpeechRecognition ?? w.webkitSpeechRecognition;
   const content = new CoachContentSource(pack);
   const storage = prefixed(`radio-coach:${pack.id}`);
-  controller = createSkeleton({
+  const self = createSkeleton({
     adapter: { content, drill: new CoachDrillHandler(content) },
     audioContext: ctx as unknown as IAudioContext,
     audioDestination: ctx.destination,
@@ -105,6 +133,7 @@ startBtn.addEventListener("click", async () => {
     reviewStorage: storage,
     eventBus: bus,
     sessionReview: true,
+    radio: () => radioBox.checked,
     onStateChange: (s) => {
       state = s;
       stateEl.textContent = s;
@@ -112,9 +141,20 @@ startBtn.addEventListener("click", async () => {
     },
     onTranscript: line,
   });
+  controller = self;
+  cancelSleep = startSleepTimer(Number(sleepSel.value), {
+    setVolume: (v) => {
+      volume = v;
+    },
+    stop: () => {
+      self.sleep();
+      pauseBtn.disabled = true; // not resumable: press Start again
+      line("coach", "Sleep timer finished. Press Start to listen again.");
+    },
+  });
   log.replaceChildren();
   try {
-    await controller.start();
+    await self.start();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     line("coach", `Could not start: ${msg}. Allow the microphone and try again.`);

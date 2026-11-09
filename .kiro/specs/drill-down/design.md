@@ -343,3 +343,28 @@ D8 — end of pack
 - Missed-card "name": cards only have `question`/`answer`, so the review speaks the first 8 words of the question. A proper short label would need a `label` on pack facts; not done to stay minimal. Say so if you want it.
 - I read `worker.js`, `types.ts`, `skeleton.ts`, `audio-player.ts`, `content.ts`, `drill.ts`, `thread.ts`, `server.mjs`; I did not read `main.ts`, `review-store.ts`, `packs.ts`, or the existing tests. Tasks name the places to check: `main.ts` option wiring, and that `reviewStore.upsert` on an existing id does not reset its FSRS state (the fact-card path already relies on this today).
 - The Worker prompt for `question` is still the old text (D3 in the Worker is out of scope); `agent` carries the D3 behaviour on its own.
+
+---
+---
+
+# Part 3 — Radio mode (D10, D11)
+
+Requirements: `requirements.md` Part 3. Smallest change: one skeleton option, one controller method, a small pure module and thin wiring. No state-machine change, no new dependency, no server change.
+
+## P3.1 Skeleton (`skeleton/src/skeleton.ts`, `types.ts`)
+
+- `SkeletonOptions.radio?: () => boolean`, read live so the checkbox can change mid-session.
+- `afterChunkEnded`: in Radio mode the due-card lookup is skipped, so the next chunk simply follows.
+- `content-ended` listener: in Radio mode `player.seek(null)` (loop from segment 0; `null` already means "from the beginning"). A `chunksPlayed` counter, reset at each loop and bumped on `chunk-ended`, stops an empty source from looping in a tight async loop. The D8 branch (`sessionReview`, `packEnded`) is only reached when Radio is off. A spoken `sessionAction: "end"` is ignored in Radio mode.
+- Barge-in, D7 answers and "test me" are untouched: they go through `handleDrillTurn`/`finishTurn`, which resume the interrupted chunk, so Radio continues afterwards. A "test me" quiz may ask due cards after the explicit list (D4); that is the learner's request, not an interruption.
+- `SkeletonController.sleep()`: the state machine only allows `PLAY → PAUSED`, but the timer can fire in LISTEN or DRILL. `sleep()` bumps `turn` (stale continuations bail out), clears the answer timer, quiz and pending prompts, pauses the player (which also cancels speech), aborts ASR, disposes the VAD (releases the microphone) and sets `PAUSED` directly. A `slept` flag makes `resume()` a no-op because the microphone is gone; the app starts a new session with Start.
+
+## P3.2 Coach app
+
+- `apps/coach/src/radio.ts` (pure): `loadNotesFile(file)` and `startSleepTimer(minutes, { setVolume, stop })`. The fade is 10 steps over 10 s (`setInterval`), then `stop()` once, then volume back to 1 for the next start.
+- Volume: `SpeechSynthesisUtterance.volume` cannot change mid-utterance, but Radio speech is short segments, so applying the current volume per utterance in `say()` gives an audible fade in practice. Not verified with real voices; it is part of the human check.
+- `main.ts`/`index.html`: Radio checkbox (persisted under `radio-coach:radio`, which `prefixed(...).clear()` never matches), sleep select, file input (inside the notes area, shown with the notes pack). The file is read with `File.text()`; nothing is uploaded.
+
+## P3.3 Testing (D11)
+
+`skeleton/src/__tests__/radio.test.ts` and `apps/coach/src/__tests__/radio.test.ts` as listed in DD-T22/DD-T23. The tests were written without being run in this session (no shell access); DD-T25 is the first real run.
