@@ -368,3 +368,27 @@ Requirements: `requirements.md` Part 3. Smallest change: one skeleton option, on
 ## P3.3 Testing (D11)
 
 `skeleton/src/__tests__/radio.test.ts` and `apps/coach/src/__tests__/radio.test.ts` as listed in DD-T22/DD-T23. The tests were written without being run in this session (no shell access); DD-T25 is the first real run.
+
+---
+---
+
+# Part 4 — Bring your own document (D12–D14)
+
+Requirements: `requirements.md` Part 4. Everything is in `apps/coach` plus one line in `server.mjs` and the import map; no skeleton change, no new dependency (`pdfjs-dist` 6.4.299 is already installed and pinned).
+
+## P4.1 Extraction (D12)
+
+- `loadNotesFile(file, extractPdf?)` in `radio.ts` replaces the 200 KB `.txt`/`.md` check: extension in `txt|md|pdf|docx`, size ≤ 10 MB (`MAX_UPLOAD_BYTES`), then by type: text via `file.text()`, DOCX via `docxToText(await file.arrayBuffer())`, PDF via `extractPdf(...)` (default: dynamic `import("./pdf.js")`, so pdf.js is fetched only when a PDF is chosen; the parameter lets tests inject a stub). Result: `{ ok: true, text, note? }` or `{ ok: false, error }`.
+- Notes limit: `MAX_NOTES_CHARS = 50_000`. Longer text is cut and `note` says "first 50000 characters used"; `main.ts` shows it in the log.
+- Errors are plain sentences: wrong type, over 10 MB, no text (scanned PDF / empty file), `PasswordException` → "password protected", anything else (corrupt zip, pdf.js failure) → "Could not read that file." No stack traces reach the UI.
+- `docx.ts` (pure, no DOM): finds `word/document.xml` through the zip central directory (end-of-central-directory scan, stored or deflate entries), inflates with the native `DecompressionStream("deflate-raw")`, then takes the text of `<w:t>` runs, one line per `</w:p>`, entities decoded. Deviation from the requirement text: paragraphs are split with a regex instead of `DOMParser`, because `DOMParser` does not exist in the Node test environment and the structure needed (runs inside paragraphs) is flat; no behaviour difference for the text we need. CRC is not verified.
+- `pdf.ts`: loads `pdfjs-dist/build/pdf.min.mjs` through the page's import map (`"pdfjs-dist/": "/node_modules/pdfjs-dist/"`), sets `workerSrc` to `/node_modules/pdfjs-dist/build/pdf.worker.min.mjs`, concatenates `getTextContent()` items page by page (newline on `hasEOL`), stops after 200 000 characters. `server.mjs` allows `node_modules/pdfjs-dist/build/`. Not testable in Node; checked by hand once.
+
+## P4.2 Use as (D13)
+
+- `parseQuestions(raw)` in `notes.ts`: each line ending in `?` (leading `1.`, `1)`, `-`, `*`, `•` stripped) is one segment of an interview-mode pack with id prefix `questions-`. `main.ts` picks `parseQuestions` or `parseNotes` from a "Use as" select; a pack with no segments does not start (a message says no question lines were found).
+- "Test me" with no facts: `drill.ts` calls `askAgent` with the segment as context; only a `quiz` reply with items becomes `quizNow` (ids via the existing `aiCards`, `${pack.id}:ai:${slug(q)}`). Offline, failed or non-quiz reply → the old "Nothing to test on yet" text. One attempt, no thread entry.
+
+## P4.3 Testing (D14)
+
+`apps/coach/src/__tests__/upload.test.ts` (new): a zip builder in the test (stored + `deflateRawSync` entries) feeds `docxToText` (paragraphs → lines, entities, stored entry, corrupt zip, missing document.xml); `loadNotesFile` for docx, injected PDF stub, empty PDF, encrypted PDF, truncation note; `parseQuestions`; "test me" without facts with a stub fetch and offline. `radio.test.ts` is updated for the new type and size rules. These tests were written without running them (no shell access in this session); DD-T30 is the first real run.

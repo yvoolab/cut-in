@@ -391,14 +391,14 @@ describe("drill-down 'test me' (DD-T7)", () => {
     expect(state.calls).toBe(0);
   });
 
-  it("a segment without facts returns no quizNow", async () => {
-    const { f, state } = counting();
+  it("a segment without facts returns no quizNow (offline: no fetch available)", async () => {
+    // D13: with a fetch available, "test me" on a fact-less segment asks the agent
+    // (covered in upload.test.ts). Offline there is nothing to quiz on.
     const bare: Pack = { id: "bare", title: "Bare", mode: "revise", segments: [{ text: "Nothing to quiz here." }] };
-    const d = await at(bare, 0, f);
+    const d = await at(bare, 0, undefined);
     const r = await d.handle("test me");
     expect(r.quizNow).toBeUndefined();
     expect(r.responseText).toBe("Nothing to test on yet. Carrying on.");
-    expect(state.calls).toBe(0);
   });
 
   it("a long sentence containing 'test me' goes the normal path", async () => {

@@ -91,7 +91,20 @@ export class CoachDrillHandler implements DrillHandler {
     // "test me": quiz on the current segment's facts right now (revise mode only)
     if (pack.mode === "revise" && TEST_ME.test(utterance) && words(utterance).length <= 6) {
       const facts = seg?.facts ?? [];
-      if (facts.length === 0) return { responseText: "Nothing to test on yet. Carrying on." };
+      if (facts.length === 0) {
+        // D13: no extracted facts → ask the model for quiz items from the segment text (offline: old reply)
+        const reply =
+          seg != null
+            ? await askAgent(this.fetchFn, {
+                utterance: "Test me on this segment.",
+                context: packContext(seg.text, this.thread),
+              })
+            : null;
+        if (reply?.action === "quiz" && reply.items != null) {
+          return { responseText: "Okay, quiz time.", quizNow: this.aiCards(reply.items) };
+        }
+        return { responseText: "Nothing to test on yet. Carrying on." };
+      }
       const i = this.source.currentIndex();
       const quizNow: ReviewItem[] = facts.map((f, k) => ({ id: `${pack.id}:${i}:${k}`, question: f.q, answer: f.a }));
       return { responseText: "Okay, quiz time.", quizNow };
@@ -131,6 +144,11 @@ export class CoachDrillHandler implements DrillHandler {
     return (seg?.facts ?? []).map((f, k) => ({ id: `${this.source.pack.id}:${i}:${k}`, question: f.q, answer: f.a }));
   }
 
+  /** Model-made quiz items as review cards with stable ids. */
+  private aiCards(items: { q: string; a: string }[]): ReviewItem[] {
+    return items.map((it) => ({ id: `${this.source.pack.id}:ai:${slug(it.q)}`, question: it.q, answer: it.a }));
+  }
+
   /** Map the model's chosen action onto a DrillResult (design P2.5). */
   private fromAgent(utterance: string, reply: AgentReply): DrillResult {
     const { text } = reply;
@@ -146,10 +164,7 @@ export class CoachDrillHandler implements DrillHandler {
         return { responseText: text, ...(cards.length > 0 ? { reviewItems: cards } : {}) };
       }
       case "quiz": {
-        const quizNow: ReviewItem[] =
-          reply.items != null
-            ? reply.items.map((it) => ({ id: `${this.source.pack.id}:ai:${slug(it.q)}`, question: it.q, answer: it.a }))
-            : this.factCards();
+        const quizNow: ReviewItem[] = reply.items != null ? this.aiCards(reply.items) : this.factCards();
         return { responseText: text, ...(quizNow.length > 0 ? { quizNow } : {}) };
       }
       case "repeat":

@@ -2,7 +2,9 @@
   "name": "radio-coach",
   "private": true,
   "type": "module",
-  "workspaces": ["skeleton"],
+  "workspaces": [
+    "skeleton"
+  ],
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p skeleton && tsc --noEmit -p tsconfig.json",
@@ -13,5 +15,8 @@
     "fast-check": "4.10.2",
     "typescript": "6.0.3",
     "vitest": "5.0.5"
+  },
+  "dependencies": {
+    "pdfjs-dist": "6.4.299"
   }
 }

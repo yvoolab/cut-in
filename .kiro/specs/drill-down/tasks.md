@@ -163,7 +163,7 @@ _Test: `skeleton/src/__tests__/radio.test.ts`_
 
 **DD-T23** — [x] Coach app pure helpers in `apps/coach/src/radio.ts`: `loadNotesFile(file)` (only `.txt`/`.md`, ≤ 200 KB, read error reported; no network) and `startSleepTimer(minutes, { setVolume, stop })` (after `minutes`, 10 volume steps over ~10 s down to 0, then `stop()` once and volume restored; 0 = off; returns cancel).
 _Req: D10, D11_
-_Test: `apps/coach/src/__tests__/radio.test.ts` — accepted/rejected types, 200 KB boundary, read failure; fake timers: nothing before the delay, ~half volume after 5 s of fade, `stop` once at the end, 0 minutes and cancel never stop_
+_Test: `apps/coach/src/__tests__/radio.test.ts` — accepted/rejected types, 200 KB boundary, read failure; fake timers: nothing before the delay, ~half volume after 5 s of fade, `stop` once at the end, 0 minutes and cancel never stop_ (the file-type and size rules were superseded by DD-T26)
 
 **DD-T24** — [x] Wiring. `apps/coach/index.html`: Radio checkbox ("listen on repeat, no quizzes"), sleep select (Off/15/30/60), file input under the notes box (shown with the notes pack). `main.ts`: Radio state remembered in `localStorage` (`radio-coach:radio`) and passed as `radio: () => radioBox.checked`; the speech volume used by `say`; the sleep timer started on Start (cancelled on restart) and calling `controller.sleep()`; file text fills the notes box, errors are shown in the log. Wording says "listen on repeat", never that people learn while asleep (README wording to be checked at the human pass).
 _Req: D10_
@@ -172,3 +172,30 @@ _Test: TypeScript build; manual check_
 **DD-T25** — [ ] Verification: `npm test` and the TypeScript build (not yet run when T21–T24 were written); then once with headphones: Radio on, let the pack loop, speak a question mid-loop, set a short sleep timer and hear the fade and stop. Check the README for any "learn while asleep" claim.
 _Req: D11_
 _Test: `npm test`; manual headphones check_
+
+---
+---
+
+# Part 4 — Bring your own document (D12–D14)
+
+Design: `design.md` Part 4 (P4.1–P4.3). Requirement IDs D12–D14 refer to `requirements.md` Part 4. No new dependency (`pdfjs-dist` is already installed and pinned). Order: T26 → T27 → T28 → T29 → T30.
+
+**DD-T26** — [x] Formats and DOCX. New `apps/coach/src/docx.ts` (`docxToText`, `documentXmlToText`: zip central directory, native `DecompressionStream("deflate-raw")`, `<w:t>` runs, one line per `<w:p>`, entities decoded). In `radio.ts` replace the 200 KB rule: accept `.txt|.md|.pdf|.docx` ≤ 10 MB (`MAX_UPLOAD_BYTES`), `MAX_NOTES_CHARS = 50_000` with a `note` "first N characters used" when cut, plain errors for wrong type, too big, no text, encrypted PDF, unreadable file; `extractPdf` injectable.
+_Req: D12_
+_Test: `apps/coach/src/__tests__/upload.test.ts` (docx fixture, corrupt zip, truncation note, errors) and the updated `radio.test.ts` (types, 10 MB boundary)_
+
+**DD-T27** — [x] PDF and wiring. New `apps/coach/src/pdf.ts` (dynamic `pdfjs-dist/build/pdf.min.mjs`, worker `/node_modules/pdfjs-dist/build/pdf.worker.min.mjs`, text items per page). `index.html`: import map entry `"pdfjs-dist/": "/node_modules/pdfjs-dist/"`, file input accepts the four types. `server.mjs`: add `node_modules/pdfjs-dist/build/` to the static allow-list. `main.ts`: show `note` from the loader in the log.
+_Req: D12_
+_Test: injected-PDF cases in `upload.test.ts`; the real PDF is checked by hand in the browser (DD-T30)_
+
+**DD-T28** — [x] Use as. `parseQuestions(raw)` in `notes.ts` (lines ending in `?`, list markers stripped → interview pack). `index.html`: "Use as" select (Study notes / Interview questions) in the upload block; `main.ts` picks the parser, uses id prefix `questions-`, does not start with zero question lines and says so.
+_Req: D13_
+_Test: `upload.test.ts` — "Use as: interview questions" cases_
+
+**DD-T29** — [x] "Test me" without facts. In `drill.ts`, when the segment has no facts, call `askAgent` with the segment as context; a `quiz` reply with items becomes `quizNow` (shared `aiCards`); otherwise the old "Nothing to test on yet. Carrying on." reply.
+_Req: D13_
+_Test: `upload.test.ts` — stub fetch returns quiz items → `quizNow` with `${pack.id}:ai:…` ids and a `mode: "agent"` request; undefined fetch, `{ text }` only, and 503 → old reply_
+
+**DD-T30** — [ ] Verification: `npm test` and the TypeScript build (not yet run: T26–T29 were written in a session without shell access, so expect to fix small type or test slips on the first run, e.g. `DecompressionStream`/`Blob` typings in `docx.ts`). Then once in the browser with headphones: upload a real PDF and a real DOCX, check the notes box fills and long files show the note, "Use as: Interview questions" with a list of questions, and "test me" on a notes segment without definitions (needs a key or proxy).
+_Req: D14_
+_Test: `npm test`; manual browser check_

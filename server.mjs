@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const PORT = Number(process.env.PORT ?? 8787);
-const ALLOWED = ["apps/", "dist/", "node_modules/ts-fsrs/dist/"];
+const ALLOWED = ["apps/", "dist/", "node_modules/ts-fsrs/dist/", "node_modules/pdfjs-dist/build/"];
 const TYPES = {
   ".html": "text/html",
   ".js": "text/javascript",

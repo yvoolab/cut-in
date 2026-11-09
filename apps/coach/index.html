@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Radio Coach</title>
 <link rel="icon" href="data:,">
-<script type="importmap">{ "imports": { "ts-fsrs": "/node_modules/ts-fsrs/dist/index.mjs" } }</script>
+<script type="importmap">{ "imports": { "ts-fsrs": "/node_modules/ts-fsrs/dist/index.mjs", "pdfjs-dist/": "/node_modules/pdfjs-dist/" } }</script>
 <style>
   :root { --bg: #fafaf7; --fg: #1d1d1b; --muted: #6b6b66; --accent: #c2410c; --card: #fff; --line: #e4e2dc; }
   @media (prefers-color-scheme: dark) {
@@ -21,8 +21,10 @@
   textarea { min-height: 140px; margin-top: 10px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
   .opts { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin: 10px 0; }
-  .opts select { width: auto; padding: 6px 10px; }
-  #upload { display: block; margin-top: 10px; }
+  .opts select, #upload select { width: auto; padding: 6px 10px; }
+  #upload { margin-top: 10px; }
+  #upload[hidden] { display: none; }
+  #upload label { display: block; margin-bottom: 6px; }
   button { padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
   #start { background: var(--accent); border-color: var(--accent); color: #fff; }
   #talk { touch-action: none; }
@@ -39,9 +41,17 @@
   <p class="sub">Put your headphones on and do the dishes. Speak any time: it stops, quizzes you, and remembers where you are tomorrow.</p>
   <select id="pack" aria-label="Coaching pack"></select>
   <textarea id="notes" hidden aria-label="Your notes" placeholder="Paste your notes. Lines like 'Term: definition' or 'X is Y.' become quiz questions."></textarea>
-  <label id="upload" hidden>Or load a .txt / .md file (up to 200 KB, stays in your browser)
-    <input id="file" type="file" accept=".txt,.md,text/plain,text/markdown">
-  </label>
+  <div id="upload" hidden>
+    <label>Or load a .txt, .md, .pdf or .docx file (up to 10 MB, read in your browser, never uploaded)
+      <input id="file" type="file" accept=".txt,.md,.pdf,.docx,text/plain,text/markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+    </label>
+    <label>Use as
+      <select id="useas" aria-label="Use as">
+        <option value="notes">Study notes</option>
+        <option value="questions">Interview questions (lines ending with ?)</option>
+      </select>
+    </label>
+  </div>
   <div class="opts">
     <label><input id="radio" type="checkbox"> Radio: listen on repeat, no quizzes</label>
     <label>Sleep timer

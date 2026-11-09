@@ -61,3 +61,23 @@ Added 2026-11-09 (product owner): what makes Radio Coach different from turn-bas
 
 ## D11 Verification
 Unit tests: Radio on → no review prompt at chunk end and no session review at pack end; pack loops to segment 0; barge-in answered then playback resumes; sleep timer stops playback and the VAD at expiry; file input rejects other types and > 200 KB and fills the notes box. Existing tests keep passing.
+
+---
+
+# Part 4 — Bring your own document (D12)
+
+Added 2026-11-09 (product owner): learners upload the document they need to practise — course notes, a manual, a list of interview questions — in the formats they actually have.
+
+## D12 Upload formats
+- The file input (D10) SHALL accept `.txt`, `.md`, `.pdf` and `.docx`, ≤ 10 MB. Text extraction SHALL happen in the browser only; the file never leaves the device.
+- PDF: via `pdfjs-dist` 6.4.299 (already installed, pinned; Mozilla, Apache-2.0, no install scripts). Load it with a dynamic `import()` only when a PDF is chosen, through the page's import map (`/node_modules/pdfjs-dist/build/pdf.min.mjs`, worker `pdf.worker.min.mjs`); add `node_modules/pdfjs-dist/build/` to the server's static allow-list.
+- DOCX: no new dependency. Read the zip with the browser's native `DecompressionStream("deflate-raw")`, take `word/document.xml`, extract the text of `<w:t>` runs, one line per `<w:p>` paragraph (via `DOMParser`). Keep it in a small pure module with a test using a tiny zip fixture built in the test.
+- Extracted text longer than the notes limit SHALL be cut at the limit with a visible note "first N characters used".
+- Errors (scanned PDF with no text, encrypted file, corrupt zip) SHALL show a plain message, never a stack trace.
+
+## D13 Practise any document
+- A "Use as" choice next to the upload: **Study notes** (today's notes behaviour) or **Interview questions** (each line ending with "?" becomes one question, played and answered in interview mode).
+- In study notes, WHEN the learner says "test me" on a segment that has no extracted facts AND the model is available THE SYSTEM SHALL ask the model (`agent` mode, D7) for quiz items from the segment text instead of saying "Nothing to test on yet".
+
+## D14 Verification
+Unit tests: docx extraction from a fixture (paragraphs → lines, entities decoded); rejection of other types and > 10 MB; truncation note; "Use as: Interview questions" builds an interview pack from "?" lines; "test me" without facts calls the agent when a fetch is available and keeps the old reply offline. PDF extraction is checked once by hand in the browser with a real PDF.

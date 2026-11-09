@@ -8,7 +8,7 @@ import {
   type SkeletonController,
 } from "../../../skeleton/src/index.js";
 import { SAMPLE_PACKS, type Pack } from "./packs.js";
-import { parseNotes } from "./notes.js";
+import { parseNotes, parseQuestions } from "./notes.js";
 import { CoachContentSource } from "./content.js";
 import { CoachDrillHandler } from "./drill.js";
 import { loadNotesFile, startSleepTimer } from "./radio.js";
@@ -18,6 +18,7 @@ const packSel = $<HTMLSelectElement>("pack");
 const notes = $<HTMLTextAreaElement>("notes");
 const upload = $("upload");
 const fileIn = $<HTMLInputElement>("file");
+const useAs = $<HTMLSelectElement>("useas");
 const radioBox = $<HTMLInputElement>("radio");
 const sleepSel = $<HTMLSelectElement>("sleep");
 const startBtn = $<HTMLButtonElement>("start");
@@ -57,10 +58,13 @@ function prefixed(prefix: string): Storage {
 function currentPack(): Pack | null {
   if (packSel.value !== "notes") return SAMPLE_PACKS.find((p) => p.id === packSel.value) ?? null;
   if (notes.value.trim().length === 0) return null;
+  const questions = useAs.value === "questions";
   // Stable id from the text, so the same notes resume where they left off.
   let h = 0;
   for (const ch of notes.value) h = (h * 31 + ch.charCodeAt(0)) | 0;
-  return { ...parseNotes(notes.value), id: `notes-${(h >>> 0).toString(36)}` };
+  const pack = questions ? parseQuestions(notes.value) : parseNotes(notes.value);
+  if (pack.segments.length === 0) return null;
+  return { ...pack, id: `${questions ? "questions" : "notes"}-${(h >>> 0).toString(36)}` };
 }
 
 /** Speech volume; the sleep timer fades it out. */
@@ -89,8 +93,10 @@ fileIn.addEventListener("change", async () => {
   const f = fileIn.files?.[0];
   if (f == null) return;
   const r = await loadNotesFile(f);
-  if (r.ok) notes.value = r.text;
-  else line("coach", r.error);
+  if (r.ok) {
+    notes.value = r.text;
+    if (r.note != null) line("coach", r.note);
+  } else line("coach", r.error);
   fileIn.value = "";
 });
 
@@ -107,6 +113,7 @@ type SRWindow = {
 startBtn.addEventListener("click", async () => {
   const pack = currentPack();
   if (pack == null) {
+    if (packSel.value === "notes" && notes.value.trim().length > 0) line("coach", "No lines ending with a question mark were found.");
     notes.focus();
     return;
   }

@@ -1,4 +1,4 @@
-/** Pasted notes → revise pack (C2). */
+/** Pasted notes → revise pack (C2); pasted questions → interview pack (D13). */
 import type { Fact, Pack, Segment } from "./packs.js";
 
 const DEF = /^\s*([^:\-–.?!]{2,60}?)\s*(?::|\s[-–]\s)\s*(.+?)\s*$/; // "Term: def" / "Term - def"
@@ -37,4 +37,14 @@ export function parseNotes(raw: string, now = Date.now()): Pack {
       return out;
     });
   return { id: `notes-${now}`, title: "My notes", mode: "revise", segments };
+}
+
+/** Each line ending with "?" (list markers stripped) becomes one interview question. */
+export function parseQuestions(raw: string, now = Date.now()): Pack {
+  const segments: Segment[] = raw
+    .split(/\n+/)
+    .map((l) => l.trim().replace(/^(?:\d+[.)]|[-*•])\s+/, ""))
+    .filter((l) => l.endsWith("?") && l.length > 1)
+    .map((text) => ({ text }));
+  return { id: `questions-${now}`, title: "My questions", mode: "interview", segments };
 }
