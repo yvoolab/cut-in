@@ -65,6 +65,16 @@ export interface DrillResult {
    * interrupted chunk is dropped instead of replayed.
    */
   contentChanged?: boolean;
+  /**
+   * Keep listening for a follow-up after responseText instead of resuming
+   * playback. (drill-down D1)
+   */
+  holdForFollowUp?: boolean;
+  /**
+   * Quiz now: after responseText, ask these cards one per turn (upserted
+   * first), then any other due cards, then resume. (drill-down D4)
+   */
+  quizNow?: ReviewItem[];
 }
 
 /** Extra context for a drill turn. */
@@ -79,6 +89,11 @@ export interface DrillContext {
  */
 export interface DrillHandler {
   handle(utterance: string, context?: DrillContext): Promise<DrillResult>;
+  /**
+   * Called once when playback resumes after a drill turn, thread or quiz.
+   * (drill-down D2)
+   */
+  onResume?(): void;
 }
 
 /** A single flashcard-style item managed by the review store. */

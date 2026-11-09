@@ -52,6 +52,11 @@ export interface SkeletonOptions {
   cancelSpeech?: () => void;
   /** How long to wait for an answer to a review prompt. Default: 8000 ms */
   reviewTimeoutMs?: number;
+  /**
+   * How long to keep listening for a follow-up after a drill response that
+   * sets `holdForFollowUp`. Default: 6000 ms
+   */
+  followUpMs?: number;
   /** Called after every state change (for a UI state label). */
   onStateChange?: (state: AppState) => void;
   /** Called with what the user said and what the coach said back. */
@@ -81,6 +86,18 @@ export interface SkeletonOptions {
 // Factory
 // ---------------------------------------------------------------------------
 
+/** Maximum number of questions in one "test me" quiz (D4). */
+const QUIZ_MAX_QUESTIONS = 5;
+
+interface QuizState {
+  /** Explicit cards still to ask, in order. */
+  queue: ReviewItem[];
+  /** Ids already asked in this quiz (never ask twice). */
+  asked: Set<string>;
+  /** Questions still allowed. */
+  left: number;
+}
+
 export function createSkeleton(options: SkeletonOptions): SkeletonController {
   const {
     adapter,
@@ -92,6 +109,7 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     speak,
     cancelSpeech,
     reviewTimeoutMs = 8000,
+    followUpMs = 6000,
     onStateChange,
     onTranscript,
     asrFallbackBaseUrl,
@@ -139,8 +157,8 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
   /**
    * Transcript of the current LISTEN turn.
    *
-   * T-T5: may be non-null before speechstart fires when afterChunkEnded starts
-   * early recognition right after the review question TTS finishes.  The
+   * T-T5: may be non-null before speechstart fires when an answer window has
+   * started early recognition right after a spoken prompt.  The
    * speechstart handler reuses this promise instead of spawning a second one.
    * Self-nulls if it resolves to "" (browser silence auto-end, case a).
    */
@@ -148,6 +166,15 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
   /** Review card the user is currently being asked about. */
   let pendingReview: ReviewItem | null = null;
   let reviewTimer: ReturnType<typeof setTimeout> | null = null;
+  /** D4: active "test me" quiz, or null. */
+  let quiz: QuizState | null = null;
+  /**
+   * D4: quiz cards that were upserted (so they exist and are due) but never
+   * asked because the quiz was cancelled or hit its limit. The ordinary
+   * end-of-chunk review must not pick them up, otherwise the "rest of the
+   * quiz" would be asked anyway and the 5-question cap would be bypassed.
+   */
+  const skippedQuizIds = new Set<string>();
 
   function send(event: Parameters<typeof transition>[1]): void {
     try {
@@ -171,6 +198,16 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     }
   }
 
+  /** D4: end the quiz; cards never asked stay out of ordinary reviews. */
+  function endQuiz(): void {
+    if (quiz != null) {
+      for (const c of quiz.queue) {
+        if (!quiz.asked.has(c.id)) skippedQuizIds.add(c.id);
+      }
+    }
+    quiz = null;
+  }
+
   /**
    * T-T5: start ASR and self-null if it resolves to "" (browser auto-end).
    *
@@ -190,6 +227,27 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     });
   }
 
+  /**
+   * Open an answer window: start recognition right now (so the first words
+   * are not lost to ASR startup latency) and, if nobody speaks within `ms`,
+   * abort it and call `onTimeout`.
+   *
+   * Case (b): timer fires with no answer — abort the early recognition,
+   * clear transcript and pending review, then let the caller finish.
+   */
+  function armAnswerWindow(myTurn: number, ms: number, onTimeout: () => void): void {
+    clearReviewTimer();
+    startEarlyTranscript();
+    // Wait for the user (speechstart → LISTEN → speechend → DRILL).
+    reviewTimer = setTimeout(() => {
+      if (myTurn !== turn || state !== "DRILL") return;
+      asr.abort();
+      transcript = null;
+      pendingReview = null;
+      onTimeout();
+    }, ms);
+  }
+
   // The VAD stays active in PLAY, LISTEN and DRILL (it must keep running to
   // detect the end of speech); it is only off while PAUSED / IDLE.
 
@@ -205,8 +263,8 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     }
     send("speech_start");
     turn++;
-    // T-T5: if afterChunkEnded already started early recognition after the
-    // review question finished, reuse that promise — don't spawn a second one.
+    // T-T5: if an answer window already started early recognition, reuse
+    // that promise — don't spawn a second one.
     // Case (a): if the early recognition already ended on its own (browser
     // silence timeout ~8 s → resolved to ""), startEarlyTranscript self-nulled
     // transcript, so we fall through and start a fresh one here.
@@ -238,12 +296,14 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
 
     if (utterance.length === 0) {
       if (review != null) rate(review.id, Rating.Again);
+      endQuiz(); // D4: an empty answer cancels the quiz
       finishTurn();
       return;
     }
 
     onTranscript?.("you", utterance);
     let responseText = "";
+    let hold = false;
     try {
       const result = await adapter.drill.handle(
         utterance,
@@ -251,11 +311,23 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
       );
       if (myTurn !== turn) return;
       responseText = result.responseText;
+      hold = result.holdForFollowUp === true;
       for (const item of result.reviewItems ?? []) reviewStore.upsert(item);
       if (result.contentChanged === true) player.dropCurrent();
       if (review != null) rate(review.id, result.grade ?? Rating.Good);
+      const quizItems = result.quizNow ?? [];
+      if (quizItems.length > 0) {
+        // D4: "test me" — upsert the items and queue them in order.
+        for (const item of quizItems) reviewStore.upsert(item);
+        quiz = {
+          queue: quizItems.map((q) => ({ id: q.id, question: q.question, answer: q.answer })),
+          asked: new Set<string>(),
+          left: QUIZ_MAX_QUESTIONS,
+        };
+      }
     } catch {
       responseText = "";
+      hold = false;
     }
 
     if (responseText.length > 0) {
@@ -264,48 +336,89 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     }
     // The user may have barged in while we were speaking.
     if (myTurn !== turn || state !== "DRILL") return;
-    finishTurn();
+    if (hold && review == null && quiz == null) {
+      // D1: stay in DRILL and keep listening for a follow-up.
+      armAnswerWindow(myTurn, followUpMs, finishTurn);
+    } else {
+      finishTurn();
+    }
+  }
+
+  /**
+   * D4: pick the next quiz card (explicit queue first, then due cards) and
+   * ask it. Returns false when the quiz is over (nothing left / limit hit).
+   */
+  function askNextQuizCard(): boolean {
+    const q = quiz;
+    if (q == null || q.left <= 0) return false;
+    let card: ReviewItem | null = null;
+    while (q.queue.length > 0) {
+      const c = q.queue.shift()!;
+      if (!q.asked.has(c.id)) {
+        card = c;
+        break;
+      }
+    }
+    if (card == null) {
+      const due = reviewStore.nextDue(new Set([...q.asked, ...skippedQuizIds]));
+      if (due != null) {
+        card = { id: due.id, question: due.question, answer: due.answer };
+      }
+    }
+    if (card == null) return false;
+    q.asked.add(card.id);
+    skippedQuizIds.delete(card.id);
+    q.left--;
+    void askReview(card);
+    return true;
   }
 
   function finishTurn(): void {
+    // D4: keep going with the quiz while there are questions left.
+    if (quiz != null) {
+      if (askNextQuizCard()) {
+        saveSession();
+        return;
+      }
+      endQuiz();
+    }
     send("drill_done");
     saveSession();
+    try {
+      adapter.drill.onResume?.();
+    } catch {
+      // App hook failure must not stop playback.
+    }
     void player.resume().catch(() => undefined);
   }
 
   // T12 — after each chunk ends, ask a due review question before new content.
   async function afterChunkEnded(): Promise<void> {
-    const due = reviewStore.nextDue();
+    const due = reviewStore.nextDue(skippedQuizIds);
     if (due == null) {
       await player.resume().catch(() => undefined); // advance to next chunk
       return;
     }
     player.pause();
     send("review_due");
+    await askReview(due);
+  }
+
+  /** Speak a review question, then open the answer window for it. */
+  async function askReview(card: ReviewItem): Promise<void> {
     const myTurn = ++turn;
     // Set before speaking: the user may answer before the question ends.
-    pendingReview = { id: due.id, question: due.question, answer: due.answer };
-    onTranscript?.("coach", due.question);
-    await speak(due.question).catch(() => undefined);
+    pendingReview = { id: card.id, question: card.question, answer: card.answer };
+    onTranscript?.("coach", card.question);
+    await speak(card.question).catch(() => undefined);
     if (myTurn !== turn || state !== "DRILL") return;
-    // T-T5: start recognition immediately after the question TTS finishes so
-    // the first words of a short or fast answer are not lost to ASR startup
-    // latency.  The speechstart handler will reuse this promise if it is still
-    // pending when the user starts speaking.
-    // Case (a): handled by startEarlyTranscript — self-nulls on empty resolve.
-    // Case (b): review timer fires with no answer — abort this early recognition,
-    //             clear transcript, rate Again and finishTurn (see timeout below).
-    startEarlyTranscript();
-    // Wait for the user's answer (speechstart → LISTEN → speechend → DRILL).
-    reviewTimer = setTimeout(() => {
-      if (myTurn !== turn || state !== "DRILL") return;
-      // Case (b): abort the early recognition so the slot is clean.
-      asr.abort();
-      transcript = null;
-      pendingReview = null;
-      rate(due.id, Rating.Again);
+    // T-T5: recognition starts immediately after the question TTS finishes.
+    // Timeout (case b): rate the card Again, cancel any quiz and finish.
+    armAnswerWindow(myTurn, reviewTimeoutMs, () => {
+      rate(card.id, Rating.Again);
+      endQuiz();
       finishTurn();
-    }, reviewTimeoutMs);
+    });
   }
 
   // ---- Session helpers ----
@@ -351,6 +464,7 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
 
     dispose(): void {
       clearReviewTimer();
+      quiz = null;
       turn++;
       send("reset");
       player.dispose();
