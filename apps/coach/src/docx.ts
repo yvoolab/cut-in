@@ -49,14 +49,24 @@ const decodeEntities = (s: string): string =>
     .replace(/&apos;/g, "'")
     .replace(/&amp;/g, "&");
 
-/** Text of the `<w:t>` runs, one line per `<w:p>` paragraph. */
+/**
+ * Text of the `<w:t>` runs, one line per `<w:p>` paragraph (D19). Soft breaks `<w:br/>` / `<w:cr/>` also
+ * start a new line and a run-level `<w:tab/>` becomes a space. Tab-stop definitions (`<w:tab w:val=…/>`
+ * inside `<w:tabs>`) carry attributes and are deliberately not matched.
+ */
 export function documentXmlToText(xml: string): string {
   const lines: string[] = [];
+  const token = /<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:(?:br|cr)\b[^>]*>|<w:tab\s*\/>/g;
   for (const para of xml.split("</w:p>")) {
-    let line = "";
-    for (const m of para.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)) line += decodeEntities(m[1]!);
-    line = line.trim();
-    if (line.length > 0) lines.push(line);
+    let text = "";
+    for (const m of para.matchAll(token)) {
+      if (m[1] !== undefined) text += decodeEntities(m[1]);
+      else text += m[0].startsWith("<w:tab") ? " " : "\n";
+    }
+    for (const part of text.split("\n")) {
+      const line = part.trim();
+      if (line.length > 0) lines.push(line);
+    }
   }
   return lines.join("\n");
 }

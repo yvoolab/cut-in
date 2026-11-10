@@ -378,14 +378,16 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
       if (myTurn !== turn) return;
       responseText = result.responseText;
       hold = result.holdForFollowUp === true;
-      endSession =
-        sessionReview && !radioOn() && review == null && !sessionPrompt && result.sessionAction === "end";
+      // D19: "end session" / "how did I do" said while a question is open is not an answer.
+      const endsOpenQuestion = review != null && result.sessionAction === "end";
+      endSession = sessionReview && !radioOn() && !sessionPrompt && result.sessionAction === "end";
       // Product decision: "new" is acted on outside the review prompt too (also in Radio mode),
       // so one "new session" starts a new session at once. A review-card answer never does.
       newSess = result.sessionAction === "new" && (sessionPrompt || review == null);
       for (const item of result.reviewItems ?? []) reviewStore.upsert(item);
       if (result.contentChanged === true) player.dropCurrent();
-      if (review != null) rate(review, result.grade ?? Rating.Good);
+      if (endsOpenQuestion) endQuiz();
+      else if (review != null) rate(review, result.grade ?? Rating.Good);
       const quizItems = result.quizNow ?? [];
       if (quizItems.length > 0) {
         // D4: "test me" — upsert the items and queue them in order.

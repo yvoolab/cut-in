@@ -305,6 +305,27 @@ describe("session review — spoken 'end session'", () => {
     expect(h.spoken.filter((s) => s === "lesson").length).toBe(2); // interrupted chunk replayed
     h.c.dispose();
   });
+
+  it("D19: 'end session' while a quiz question is open is not rated; the quiz ends and the review is spoken", async () => {
+    const drill: DrillHandler = {
+      async handle(u: string, ctx?: DrillContext): Promise<DrillResult> {
+        if (u === "end session") return { responseText: "", sessionAction: "end" };
+        if (ctx?.review != null) return { responseText: "ok", grade: 1 };
+        return { responseText: "quiz time", quizNow: [card(1), card(2)] };
+      },
+    };
+    const h = makeHarness({ drill, chunks: ["lesson"], sessionReview: true, gateLesson: true });
+    await h.c.start();
+    await h.say("test me");
+    expect(h.spoken).toContain("Q1?"); // question 1 is open
+
+    await h.say("end session");
+
+    expect(h.spoken).toContain(`You haven't answered any questions yet. ${PROMPT}`);
+    expect(h.spoken).not.toContain("Q2?"); // the quiz ended
+    expect(h.states[h.states.length - 1]).toBe("DRILL");
+    h.c.dispose();
+  });
 });
 
 // ---------------------------------------------------------------------------

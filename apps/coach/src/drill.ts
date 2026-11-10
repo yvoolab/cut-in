@@ -54,6 +54,8 @@ const NEW_SESSION = /new session|start over|from the (start|beginning)/i;
 const NEW_SESSION_SHORT = /new session|start over/i;
 const QUESTION = /\?$|^(what|why|how|when|where|who|which|can|could|is|are|does|do)\b/i;
 const RESULT = /\b\d+|\b(increased|reduced|saved|cut|grew|delivered|launched|shipped|won|improved)\b/i;
+/** Sentence-final punctuation, ASCII and full-width. */
+const ENDS_SENTENCE = /[.!?。！？]$/;
 
 /** Spoken once per thread when the oldest turns no longer fit the context (DD-T35). */
 export const NUDGE =
@@ -113,12 +115,13 @@ export class CoachDrillHandler implements DrillHandler {
         : { responseText: "Okay.", sessionAction: "keep" };
     }
 
-    if (context?.review != null) return this.answerReview(utterance, context.review);
-
-    // D8: "end session" / "how did I do" (both modes, no model call)
+    // D8/D19: "end session" / "how did I do" (both modes, no model call).
+    // Checked before review grading so it also works while a quiz question is open.
     if (END_SESSION.test(utterance) && words(utterance).length <= 6) {
       return { responseText: "", sessionAction: "end" };
     }
+
+    if (context?.review != null) return this.answerReview(utterance, context.review);
 
     // DD-T35: "new session" / "start over" outside the review prompt. The skeleton acts on
     // sessionAction "new" here too (design P5.4), so one utterance starts a new session at once.
@@ -247,8 +250,14 @@ export class CoachDrillHandler implements DrillHandler {
     }
     const grade = gradeAnswer(utterance, review.answer);
     this.trackMissed(review, grade);
+    // Do not add a second full stop when the answer already ends in sentence punctuation.
+    const stop = ENDS_SENTENCE.test(review.answer.trimEnd()) ? "" : ".";
     const responseText =
-      grade === 4 ? "Correct." : grade === 3 ? `Almost. The full answer: ${review.answer}.` : `Not quite. The answer is: ${review.answer}.`;
+      grade === 4
+        ? "Correct."
+        : grade === 3
+          ? `Almost. The full answer: ${review.answer}${stop}`
+          : `Not quite. The answer is: ${review.answer}${stop}`;
     return { responseText, grade };
   }
 }

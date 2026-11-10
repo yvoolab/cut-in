@@ -241,3 +241,9 @@ _Outcome:_ done (`drill.ts` `recapNote()`, `main.ts` wiring, comment on the Rese
 _Req: D18_
 _Test: `npm test`; manual headphones check_
 _Automated part:_ [x] storybook test "storage keys after a run (D18)" in `apps/storybook/src/__tests__/storybook.test.ts` (only `skeleton:session` is ever written, holding state and the scene id + line; the review storage stays empty). Still open: the test runs, the `git diff` check and the human check. Heads-up for the human check: because a resume with a saved position skips the recap (DD-T37), "close the tab, reopen the same pack, hear the recap" will not happen once the first chunk has been played; the recap is heard after "new session" or after Reset-free fresh starts without a saved position.
+
+## Part 6 — Real documents (D19–D20)
+
+**DD-T39** — [x] Real-document fixes from the first real upload: DOCX soft breaks (`<w:br/>`, `<w:cr/>`, `<w:tab/>`); label lines mapped to the topic heading (English) or skipped (French, other labels); pronoun / long subjects skipped; full-width "？"; "Explain <topic>." questions for ≥ 3 numbered non-Chinese headings, merged in document order; per-text speech language (`lang.ts`). Code by Kiro; this entry appended by Claude because the Kiro append was refused in non-interactive mode.
+_Req: D19, D20_
+_Test: `apps/coach/src/__tests__/real-docs.test.ts`; real file re-checked by hand (not committed)_

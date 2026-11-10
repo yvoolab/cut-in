@@ -8,10 +8,11 @@ import {
   type SkeletonController,
 } from "../../../skeleton/src/index.js";
 import { SAMPLE_PACKS, type Pack } from "./packs.js";
-import { parseNotes, parseQuestions } from "./notes.js";
+import { parseNotes, parseQuestionsWithNote } from "./notes.js";
 import { CoachContentSource } from "./content.js";
 import { CoachDrillHandler } from "./drill.js";
 import { loadNotesFile, startSleepTimer } from "./radio.js";
+import { pickSpeechLang } from "./lang.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const packSel = $<HTMLSelectElement>("pack");
@@ -55,14 +56,24 @@ function prefixed(prefix: string): Storage {
   };
 }
 
-function currentPack(): Pack | null {
+/** Set by `currentPack(true)`; shown by Start right after it clears the log. */
+let startNote: string | null = null;
+
+/** `announce` is true only when Start builds the pack, so the heading-fallback note is shown once per start. */
+function currentPack(announce = false): Pack | null {
   if (packSel.value !== "notes") return SAMPLE_PACKS.find((p) => p.id === packSel.value) ?? null;
   if (notes.value.trim().length === 0) return null;
   const questions = useAs.value === "questions";
   // Stable id from the text, so the same notes resume where they left off.
   let h = 0;
   for (const ch of notes.value) h = (h * 31 + ch.charCodeAt(0)) | 0;
-  const pack = questions ? parseQuestions(notes.value) : parseNotes(notes.value);
+  let pack: Pack;
+  if (questions) {
+    const r = parseQuestionsWithNote(notes.value);
+    pack = r.pack;
+    // D19: no "?" lines but numbered headings → one "Explain <topic>." question per heading; say so.
+    if (announce && r.note != null) startNote = r.note;
+  } else pack = parseNotes(notes.value);
   if (pack.segments.length === 0) return null;
   return { ...pack, id: `${questions ? "questions" : "notes"}-${(h >>> 0).toString(36)}` };
 }
@@ -73,7 +84,7 @@ let volume = 1;
 function say(text: string): Promise<void> {
   return new Promise((resolve) => {
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = "en-US";
+    u.lang = pickSpeechLang(text); // D19: Chinese / French text gets its own voice; recognition stays English
     u.volume = volume;
     u.onend = () => resolve();
     u.onerror = () => resolve(); // "interrupted" on barge-in
@@ -111,7 +122,8 @@ type SRWindow = {
 };
 
 startBtn.addEventListener("click", async () => {
-  const pack = currentPack();
+  startNote = null;
+  const pack = currentPack(true);
   if (pack == null) {
     if (packSel.value === "notes" && notes.value.trim().length > 0) line("coach", "No lines ending with a question mark were found.");
     notes.focus();
@@ -163,6 +175,7 @@ startBtn.addEventListener("click", async () => {
     },
   });
   log.replaceChildren();
+  if (startNote != null) line("coach", startNote);
   try {
     await self.start();
   } catch (err) {

@@ -34,7 +34,7 @@ export function parseAgentReply(raw: unknown): AgentReply | null {
 export async function askAgent(
   fetchFn: typeof fetch | undefined,
   body: { utterance: string; context: string },
-  timeoutMs = 3000,
+  timeoutMs = 6000,
 ): Promise<AgentReply | null> {
   if (fetchFn == null) return null;
   const ctrl = new AbortController();

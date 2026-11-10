@@ -105,3 +105,23 @@ Added 2026-11-10 (product owner): turn-based voice coaches tend to lose quality 
 
 ## D18 Verification
 Unit tests: note keeps verbatim questions and missed cards under the caps and ≤ 400 chars; saved after each change and reloaded by a new handler on the same storage; cleared with the pack storage; pinned block survives when turns are dropped; nudge appended exactly once per thread and only after a drop; recap segment present only when a note exists and spoken once in Radio mode; storybook storage gains no new keys. Existing tests keep passing.
+
+---
+
+# Part 6 — Real documents (D19), from the first real upload
+
+Added 2026-11-10 after uploading the product owner's own interview-prep file (a trilingual Chinese / English / French glossary exported from a chat assistant, 18 k chars). Found: 2 paragraphs only, 370 soft line breaks; result was 2 lines, 11 nonsense quiz questions ("What is It?", "What is If the main problem?") and 0 interview questions.
+
+## D19 Fixes
+- **Soft breaks**: DOCX extraction SHALL turn `<w:br/>` and `<w:cr/>` into a line break and `<w:tab/>` into a space.
+- **Label lines**: a "Label: text" line whose label is a generic field name (Definition, Role, Purpose, One-line memory, Summary, Model answer, Example, Note — case-insensitive) SHALL NOT become "What is Definition?". Track the current topic heading (a line like `1. RAG` / `2) Fine-tuning`, ≤ 60 chars). With a heading: Definition → "What is <topic>?"; Role / Purpose → "What is <topic> for?"; One-line memory / Summary → "Sum up <topic> in one line."; other labels → no fact. Without a heading → no fact.
+- **Bad subjects**: "X is Y" facts SHALL be skipped when X starts with a pronoun or conjunction (it, its, this, that, these, those, they, there, if, when, while, because, so) or has more than 4 words.
+- **Interview questions**: lines ending with the full-width "？" also count. IF no line ends with a question mark AND the text has numbered topic headings THE SYSTEM SHALL build one question per heading, "Explain <topic>." and show a one-line note saying so.
+- **Amended after the re-check (same day)**: French field labels (Définition, Rôle, Mémoire en une phrase, Réponse modèle, Question additionnelle) also produce no fact (the learner answers in English). In interview mode, WHEN the text has 3 or more numbered topic headings THE SYSTEM SHALL always add "Explain <topic>." for each (not only as a fallback), merged with the question lines in document order; headings containing Chinese characters are not topics (they are usually procedure lists).
+- **Speech language**: the browser voice SHALL pick its language per spoken text: Chinese characters → `zh-CN`; clear French (accented letters such as é è à ç plus common French words) → `fr-FR`; otherwise `en-US`. Speech recognition stays English.
+
+## D20 Verification
+Unit tests for each fix with small fixtures modelled on the real file (numbered headings, "中文 / English / Français" sub-blocks, soft breaks, label lines, pronoun subjects, full-width question marks, the heading fallback, the language picker). The real file is NOT committed (private); it is re-checked by hand after the fix.
+- **Reply language (found in the muted end-to-end run, same day)**: while a French segment was playing, English questions got French answers and French quiz items, so English answers were graded wrong. The `agent` and local `question` prompts SHALL add: "Always reply in the language of the learner's latest message, even when the material is in another language; quiz items (q and a) too." The Worker's AGENT_SYSTEM SHALL stay byte-identical to `server.mjs`. Re-check after deploy: the model still answered in French (2/2 direct Worker calls). Since speech recognition is English-only, the sentence SHALL instead read: "The learner speaks English (speech recognition is English-only): always reply in English, even when the material is in another language; translate what you use from it, and write quiz items (q and a) in English too." Also: a review answer that already ends in punctuation SHALL NOT get a second full stop ("…réponse..").
+- **Agent timeout (same run)**: "test me" on a segment without facts was aborted by the client after 3 s (the model writes quiz items, so it is slower), and the learner heard "Nothing to test on yet". The client timeout for `agent` calls SHALL be 6 s.
+- **"How did I do" during a quiz (same run)**: said while a quiz question was open, it was graded as a wrong answer and counted. "end session" / "how did I do" (≤ 6 words) SHALL be recognised before review grading: the open question is not rated, the quiz ends, and the D8 review is spoken.

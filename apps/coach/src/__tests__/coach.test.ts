@@ -170,6 +170,25 @@ describe("drill handler (C4–C6)", () => {
     expect(r.responseText).toBe("It means the resource was not found.");
     expect(calls).toBe(1);
   });
+
+  it("D19: 'how did I do' while a question is open ends the session instead of grading (both modes)", async () => {
+    let calls = 0;
+    const countingFetch = (async (...args: Parameters<typeof fetch>) => {
+      calls++;
+      return okFetch("x")(...args);
+    }) as typeof fetch;
+    const review = { id: "x", question: "What does status 404 mean?", answer: "not found" };
+    for (const pack of [revise, interview]) {
+      const d = await at(pack, 0, countingFetch);
+      expect(await d.handle("how did I do", { review })).toEqual({ responseText: "", sessionAction: "end" });
+    }
+    expect(calls).toBe(0);
+    // A long sentence is still an answer.
+    const d = await at(revise, 0, downFetch);
+    const long = await d.handle("I think the answer is that how did I do not know it at all", { review });
+    expect(long.sessionAction).toBeUndefined();
+    expect(long.grade).toBe(1);
+  });
 });
 
 describe("drill-down thread (DD-T6)", () => {

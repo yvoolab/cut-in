@@ -466,3 +466,14 @@ Radio loops through `player.seek(null)`. With `isRadio()` true, `seek(null)` doe
 - `content` tests (extend): no recap when no note; recap first, card ids and `snapshot()` unchanged; numeric `seek` skips it; `seek(null)` re-arms with Radio off and not with Radio on.
 - Storybook: its test asserts no new keys appear in storage after a run (it is not touched).
 - Human check once: ask three things, miss a quiz card, close the tab, reopen, hear the recap and ask "that thing from last time".
+
+---
+---
+
+# Part 6 design
+
+- `docx.ts`: one token regex per paragraph (`<w:t>` text, `<w:br/>`/`<w:cr/>` → newline, bare `<w:tab/>` → space); each resulting line is trimmed and kept, so soft breaks become lines.
+- `notes.ts`: `headingOf` tracks the topic across blocks; label lines (Definition, Role, Purpose, One-line memory, Summary, …) build questions from the topic or yield nothing; "X is Y" ignores pronoun/conjunction or >4-word subjects.
+- `parseQuestionsWithNote` accepts `?` and `？`; with none and numbered headings it returns "Explain <topic>." questions plus a note, shown by `main.ts` through `line('coach', …)` after Start clears the log.
+- `lang.ts` `pickSpeechLang` (pure): Han → zh-CN, accent + common French words → fr-FR, else en-US; `say()` sets `u.lang` per text, recognition stays English.
+- Tests in `real-docs.test.ts` use small fixtures modelled on the real file; the private file is never committed.
