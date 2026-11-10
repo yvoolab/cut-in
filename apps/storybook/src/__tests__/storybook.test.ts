@@ -173,3 +173,62 @@ describe("privacy end to end (S5)", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// D18: a run writes nothing beyond the story position under the skeleton's own key.
+// ---------------------------------------------------------------------------
+
+describe("storage keys after a run (D18)", () => {
+  it("only the skeleton's session key is written, holding state and story position; no other key appears", async () => {
+    const node = { connect() {} };
+    const ctx = {
+      state: "running", destination: node,
+      decodeAudioData: async () => ({}) as AudioBuffer, createBufferSource: () => { throw new Error("no audio"); },
+      createAnalyser: () => ({ fftSize: 2048, frequencyBinCount: 1024, getByteTimeDomainData: (a: Uint8Array) => a.fill(128), connect() {} }),
+      createMediaStreamSource: () => node, resume: async () => {}, close: async () => {},
+    };
+    // Record every key ever written, even if it is removed again later.
+    const written: string[] = [];
+    const track = (s: Storage): Storage => {
+      const set = s.setItem.bind(s);
+      s.setItem = (k, v) => { written.push(k); set(k, v); };
+      return s;
+    };
+    const session = track(memoryStorage());
+    const review = track(memoryStorage());
+    const keysBefore = [session.length, review.length];
+
+    const bus = new EventTarget();
+    const spoken: string[] = [];
+    let release = () => {};
+    const speak = async (t: string) => {
+      spoken.push(t);
+      if (spoken.length === 1) await new Promise<void>((r) => { release = r; });
+    };
+    const src = new StoryContentSource(story);
+    const c = createSkeleton({
+      adapter: { content: src, drill: new StoryDrillHandler(src) },
+      audioContext: ctx as never, audioDestination: node as never, vadAudioContext: ctx as never,
+      getUserMedia: async () => ({ getTracks: () => [] }),
+      speechRecognitionFactory: () => recogniser("let's go to the river"),
+      speak, sessionStorage: session, reviewStorage: review, eventBus: bus,
+    });
+    await c.start();
+    bus.dispatchEvent(new CustomEvent("speechstart"));
+    release();
+    bus.dispatchEvent(new CustomEvent("speechend"));
+    await ticks(30);
+    c.dispose();
+
+    expect(keysBefore).toEqual([0, 0]);
+    expect(spoken).toContain("Ooh, the river!"); // the run really branched
+    // Nothing but the skeleton's session key was written to either storage.
+    expect(new Set(written)).toEqual(new Set(["skeleton:session"]));
+    expect(review.length).toBe(0);
+    expect(session.length).toBe(1);
+    // ... and its value holds only the state and the story position (scene id + line), no text.
+    const saved = JSON.parse(session.getItem("skeleton:session")!) as { state: string; position: Record<string, unknown> };
+    expect(Object.keys(saved).sort()).toEqual(["position", "state"]);
+    expect(Object.keys(saved.position).sort()).toEqual(["line", "scene"]);
+  });
+});

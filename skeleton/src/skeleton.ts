@@ -380,7 +380,9 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
       hold = result.holdForFollowUp === true;
       endSession =
         sessionReview && !radioOn() && review == null && !sessionPrompt && result.sessionAction === "end";
-      newSess = sessionPrompt && result.sessionAction === "new";
+      // Product decision: "new" is acted on outside the review prompt too (also in Radio mode),
+      // so one "new session" starts a new session at once. A review-card answer never does.
+      newSess = result.sessionAction === "new" && (sessionPrompt || review == null);
       for (const item of result.reviewItems ?? []) reviewStore.upsert(item);
       if (result.contentChanged === true) player.dropCurrent();
       if (review != null) rate(review, result.grade ?? Rating.Good);
@@ -407,13 +409,15 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     }
     // The user may have barged in while we were speaking.
     if (myTurn !== turn || state !== "DRILL") return;
-    if (endSession) {
+    if (newSess) {
+      // "new session": start over at once (after the review prompt or spoken directly).
+      newSession();
+    } else if (endSession) {
       // D8: spoken "end session" — read the review, then ask keep/new.
       void startSessionReview();
     } else if (sessionPrompt) {
       // D8: answer to "keep going or new session?" — anything but "new" keeps going.
-      if (newSess) newSession();
-      else keepGoing();
+      keepGoing();
     } else if (hold && review == null && quiz == null) {
       // D1: stay in DRILL and keep listening for a follow-up.
       armAnswerWindow(myTurn, followUpMs, finishTurn);

@@ -7,10 +7,35 @@ export interface CoachSnapshot { segmentIndex: number }
 export class CoachContentSource implements ContentSource {
   /** Index of the next segment to hand out. */
   private index = 0;
+  /** DD-T36: the recap chunk is still to be handed out (it does not count in `index`). */
+  private recapPending: boolean;
+  /** DD-T36: the recap chunk is the one that was handed out last (pseudo segment, no facts). */
+  private recapSegment: Segment | null = null;
 
-  constructor(readonly pack: Pack) {}
+  /**
+   * @param recap   optional getter for a spoken recap of the last session (null/"" = none). It is read
+   *                when the recap is about to be handed out, not here, so the app can build the content
+   *                source before the object the getter reads from.
+   * @param isRadio optional; in Radio mode a loop (`seek(null)`) does not replay the recap.
+   */
+  constructor(
+    readonly pack: Pack,
+    private readonly recap?: () => string | null,
+    private readonly isRadio?: () => boolean,
+  ) {
+    this.recapPending = recap != null;
+  }
 
   async next(): Promise<TextChunk | null> {
+    if (this.recapPending) {
+      this.recapPending = false;
+      const text = this.recap?.();
+      if (text != null && text.length > 0) {
+        this.recapSegment = { text };
+        return { text };
+      }
+    }
+    this.recapSegment = null;
     const seg = this.pack.segments[this.index];
     if (seg == null) return null;
     this.index++;
@@ -19,8 +44,17 @@ export class CoachContentSource implements ContentSource {
 
   async seek(position: unknown): Promise<void> {
     const i = (position as CoachSnapshot | null)?.segmentIndex;
-    // Resume at the segment that was playing (index points past it).
-    this.index = typeof i === "number" ? Math.max(0, Math.min(i - 1, this.pack.segments.length)) : 0;
+    this.recapSegment = null;
+    if (typeof i === "number") {
+      // Resume: no recap.
+      this.recapPending = false;
+      // Resume at the segment that was playing (index points past it).
+      this.index = Math.max(0, Math.min(i - 1, this.pack.segments.length));
+    } else {
+      // From the beginning (new session, Radio loop): recap again unless Radio mode is on.
+      this.recapPending = this.recap != null && this.isRadio?.() !== true;
+      this.index = 0;
+    }
   }
 
   snapshot(): CoachSnapshot {
@@ -33,6 +67,6 @@ export class CoachContentSource implements ContentSource {
   }
 
   currentSegment(): Segment | null {
-    return this.pack.segments[this.currentIndex()] ?? null;
+    return this.recapSegment ?? this.pack.segments[this.currentIndex()] ?? null;
   }
 }

@@ -392,3 +392,77 @@ Requirements: `requirements.md` Part 4. Everything is in `apps/coach` plus one l
 ## P4.3 Testing (D14)
 
 `apps/coach/src/__tests__/upload.test.ts` (new): a zip builder in the test (stored + `deflateRawSync` entries) feeds `docxToText` (paragraphs → lines, entities, stored entry, corrupt zip, missing document.xml); `loadNotesFile` for docx, injected PDF stub, empty PDF, encrypted PDF, truncation note; `parseQuestions`; "test me" without facts with a stub fetch and offline. `radio.test.ts` is updated for the new type and size rules. These tests were written without running them (no shell access in this session); DD-T30 is the first real run.
+
+---
+---
+
+# Part 5 — Context it knows, notes it carries (D15–D18)
+
+Requirements: `requirements.md` Part 5. Coach app only: no skeleton change, no server or Worker change, no new dependency, no model call to build the note. The storybook is untouched, so it gains no storage keys (D18).
+
+## P5.1 Modules
+
+- `apps/coach/src/note.ts` (new, pure): `SessionNote`, `emptyNote()`, `addQuestion(note, utterance)`, `addMissed(note, question)`, `renderNote(note)`, `recapText(note)`, `loadNote(storage, key)`, `saveNote(storage, key, note)`. Storage is passed in; the module touches no globals.
+- `apps/coach/src/thread.ts`: `packContext` gains an optional 4th parameter `pinned`; a new `packContextInfo(...)` returns `{ text, dropped }` and `packContext` becomes its thin wrapper (same signature and result for existing callers and tests).
+- `apps/coach/src/drill.ts`: holds the note, records into it, passes it as `pinned`, appends the nudge.
+- `apps/coach/src/content.ts`: optional recap segment (P5.5).
+- `apps/coach/src/main.ts`: passes the pack's namespaced `storage` to the handler and the recap getter to the content source (thin wiring only).
+
+## P5.2 Data shape of the session note
+
+```ts
+interface SessionNote {
+  asked: string[];    // learner's own questions, verbatim, each ≤ 80 chars, last 8, oldest first
+  missed: string[];   // review-card question text when graded 1, ≤ 80 chars, last 5, de-duplicated
+}
+```
+
+Stored as JSON under the key `note` in the pack's `prefixed("radio-coach:<packId>")` storage, i.e. `radio-coach:<packId>:note`. That is the same namespace the Reset button already clears, so "cleared with the pack storage" needs no new code. `loadNote` treats anything missing or malformed as an empty note (never throws). The note never leaves the browser and no audio is stored.
+
+Rendering (`renderNote`, ≤ 400 chars, `""` when both lists are empty): `Earlier: you asked "q1", "q2". You missed: "m1".` Parts for an empty list are omitted. If over 400 chars, drop the oldest `asked` entry, then the oldest `missed` entry, alternately, until it fits; quotes inside items are not escaped (spoken/LLM context only).
+
+## P5.3 Where it is recorded, saved, loaded
+
+- Handler constructor gains an optional `storage?: Storage`; it loads the note once in the constructor and calls `saveNote` after every change (an in-memory-only handler when none is given, so existing tests are unchanged).
+- Asked: in revise mode, only utterances that go to the model or the offline question path (not control phrases, not review answers, not session-prompt answers) and that look like a question (`QUESTION` regex or open thread). Stored verbatim, cut to 80 chars, last 8. Interview mode records nothing in `asked` (the questions are the pack).
+- Missed: in `answerReview`, when the resulting grade is 1, add `review.question` (cut to 80, last 5). A later grade ≥ 3 on the same question removes it from `missed`, mirroring the skeleton's session stats.
+- Reload: a new handler on the same storage starts with the saved note (D18 test).
+
+## P5.4 Pinned block in `packContext`, and the nudge
+
+`packContextInfo(segmentText, turns, max = 2000, pinned = "")`: head = `segmentText` + (pinned non-empty ? `"\n\n" + pinned` : ""); turns follow as today. Only turns are dropped, oldest first; `dropped` is the number dropped. If the head alone exceeds `max` (cannot happen with a pinned block ≤ 400 and a normal segment, but oversized segments exist), the segment text is sliced so the pinned block stays intact, and the result is ≤ `max`. `packContext(seg, turns, max, pinned)` returns `.text`.
+
+All three `packContext` call sites in `drill.ts` (agent call, "test me" without facts, the legacy question path if still present) pass `renderNote(this.note)`.
+
+Nudge detection: the handler keeps `nudged = false` per thread. When the agent/question call builds its context and `dropped > 0` while `!nudged`, set `nudged = true` and append the fixed sentence to the spoken reply: `We've covered a lot. Say 'test me' to lock it in, or 'new session' and I'll carry the key points over.` The thread entry stores the coach text without the nudge (so it is not fed back to the model). It is appended only to a reply that has text and to results that speak (`hold`, `continue`, `quiz`; for `repeat`/`skip` it is appended to the model's `text` part only). `nudged` resets in `onResume()` together with the thread. Offline there is no context packing, so no nudge.
+
+Note on "new session" outside the review prompt: today `NEW_SESSION` is only matched when `sessionPrompt` is set (P2.7). The nudge invites the learner to say it unprompted, so the handler gets a short control phrase (`/new session|start over/i`, ≤ 4 words, revise mode).
+
+Decision recorded (DD-T35): I read `skeleton.ts` `handleDrillTurn`. It sets `newSess = sessionPrompt && result.sessionAction === "new"`, so `sessionAction: "new"` is acted on only while the review prompt is open; outside it the result would be ignored. The short control phrase therefore returns `{ responseText: "", sessionAction: "end" }`: the skeleton speaks the session review and the "keep going, or start a new session?" prompt (with `sessionReview` on and Radio off), and the learner's next "new session" is then handled by the prompt branch as `sessionAction: "new"`. With `sessionReview` off, or in Radio mode, `end` is ignored and the lesson just resumes. The skeleton is not changed. The note is kept either way: `newSession()` never touches app storage and `onResume()` clears only the thread.
+
+The nudge text says "new session"; the real flow is thus two utterances (say it, hear the review, say it again). A one-step flow would need the skeleton to accept `sessionAction: "new"` outside the prompt; not done here by the "no skeleton change" constraint.
+
+## P5.5 Recap segment (D17)
+
+`CoachContentSource` gets an optional `recap?: () => string | null` and `isRadio?: () => boolean`, both supplied by `main.ts`. Prepending a real segment to `pack.segments` would shift every card id (`${pack.id}:${i}:${k}`) and the saved `segmentIndex`, so the recap is instead a virtual first chunk that does not count in `index`:
+
+- `recapPending` starts `true` when a non-empty recap exists; `next()` returns `{ text: recap }` once and clears the flag, with an `inRecap` flag so `currentSegment()` is a fact-less pseudo segment while it plays (so "repeat" or "test me" during the recap do not index into segment 0).
+- `seek(position)`: a numeric position (resume) clears `recapPending`; `null` (new session, Radio loop) sets it again only when `isRadio?.() !== true` and a recap exists, so Radio plays it once at the start and never on later loops.
+- `snapshot()` and `currentIndex()` are unchanged, so resume and card ids are stable.
+- Wording (`recapText(note)`, local, no model): `Last time you asked about "<q1>" and "<q2>". You missed "<m1>" and "<m2>".` — ≤ 2 asked (the most recent), ≤ 2 missed; clauses for empty lists omitted; `null` when the note is empty.
+- Start-up: whether `createSkeleton.start()` seeks with a saved position or just calls `next()` is not verified; the task reads `skeleton.ts` start-up before wiring. Either way the first `next()` returns the recap when pending and no numeric seek happened.
+
+The saved note from the previous session is part of `this.note` from the start, so it is pinned into context for the whole new session (D16/D17) and new questions append under the same caps.
+
+## P5.6 Radio spoken-once rule
+
+Radio loops through `player.seek(null)`. With `isRadio()` true, `seek(null)` does not re-arm the recap, so the recap is spoken once at start. "New session" with Radio off re-arms it, using the current note, because that is the point of carrying it over. Nothing in the skeleton changes.
+
+## P5.7 Testing (D18)
+
+- `note.test.ts` (new): caps (8/5/80), verbatim storage, render ≤ 400 with long items, empty note renders `""`, `recapText` limits (2/2) and `null` when empty, `loadNote` on malformed JSON.
+- `thread.test.ts` (extend): pinned block present and never dropped when turns are dropped; total ≤ 2000; `dropped` count; without `pinned` the output equals today's.
+- `coach.test.ts` (extend): question recorded; missed (grade 1) recorded and removed after a right answer; saved after each change and reloaded by a new handler on the same storage; Reset (`prefixed(...).clear()`-style) removes it; nudge appended once per thread, only after a drop, absent offline, and thread entry without the nudge; `onResume()` re-arms it; "new session" control phrase.
+- `content` tests (extend): no recap when no note; recap first, card ids and `snapshot()` unchanged; numeric `seek` skips it; `seek(null)` re-arms with Radio off and not with Radio on.
+- Storybook: its test asserts no new keys appear in storage after a run (it is not touched).
+- Human check once: ask three things, miss a quiz card, close the tab, reopen, hear the recap and ask "that thing from last time".

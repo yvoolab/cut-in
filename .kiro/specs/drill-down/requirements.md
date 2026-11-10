@@ -81,3 +81,27 @@ Added 2026-11-09 (product owner): learners upload the document they need to prac
 
 ## D14 Verification
 Unit tests: docx extraction from a fixture (paragraphs → lines, entities decoded); rejection of other types and > 10 MB; truncation note; "Use as: Interview questions" builds an interview pack from "?" lines; "test me" without facts calls the agent when a fetch is available and keeps the old reply offline. PDF extraction is checked once by hand in the browser with a real PDF.
+
+---
+
+# Part 5 — Context it knows, notes it carries (D15)
+
+Added 2026-11-10 (product owner): turn-based voice coaches tend to lose quality as a conversation grows, cannot tell when that is happening, and start every session from zero. Radio Coach keeps its context bounded by design (D2, 2000 chars) — this part makes the limit visible to the learner and carries the key points into the next session. Coach app only; the storybook stores nothing the child says and is untouched.
+
+## D15 Session note
+- The coach app SHALL keep a **session note** per pack: the learner's own questions in this session (verbatim, each ≤ 80 chars, last 8) and the questions they got wrong (the review card's question text when graded 1, last 5). No model call builds or edits it: words are stored as said, so a wrong summary is impossible.
+- The note SHALL be saved to the pack's existing namespaced storage after every change (so closing the tab loses nothing) and cleared with the rest of that pack's storage. It never leaves the browser.
+- Rendered note ≤ 400 chars, e.g. `Earlier: you asked "What's rate limiting?", "What's 429?". You missed: "What does 403 mean?".`
+
+## D16 Pinned context and the "we've covered a lot" nudge
+- `packContext` SHALL take the rendered note as a pinned block placed right after the segment text. Pinned text is never dropped; only thread turns are dropped (oldest first). Total still ≤ 2000 chars.
+- WHEN a drill-down thread first has to drop a turn to fit THE SYSTEM SHALL append once per thread to the coach's reply: "We've covered a lot. Say 'test me' to lock it in, or 'new session' and I'll carry the key points over."
+- "new session" (D8): the current note is kept and carried (it is the point); the thread is cleared as today.
+
+## D17 Next session opens with the note
+- WHEN a pack starts (page load or "new session") and a saved note exists THE SYSTEM SHALL speak one recap sentence before the first segment, built locally from the note: "Last time you asked about … You missed …" (≤ 2 asked, ≤ 2 missed named). Simplest route preferred: a recap segment prepended to the pack (no facts), no skeleton change.
+- The previous note is pinned into context for the whole new session (D16), so "that thing from last time" can be resolved. New questions append to it under the same caps.
+- Radio mode (D10): the recap is spoken once, not on every loop.
+
+## D18 Verification
+Unit tests: note keeps verbatim questions and missed cards under the caps and ≤ 400 chars; saved after each change and reloaded by a new handler on the same storage; cleared with the pack storage; pinned block survives when turns are dropped; nudge appended exactly once per thread and only after a drop; recap segment present only when a note exists and spoken once in Radio mode; storybook storage gains no new keys. Existing tests keep passing.

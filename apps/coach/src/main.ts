@@ -125,10 +125,13 @@ startBtn.addEventListener("click", async () => {
   const ctx = new AudioContext();
   const w = window as unknown as SRWindow;
   const SR = w.SpeechRecognition ?? w.webkitSpeechRecognition;
-  const content = new CoachContentSource(pack);
   const storage = prefixed(`radio-coach:${pack.id}`);
+  // DD-T36/T37: the recap reads the handler's current note (so "new session" recaps include what was just
+  // added). It is read lazily, when the recap is about to play, so the handler may be created after the source.
+  const content: CoachContentSource = new CoachContentSource(pack, () => drill.recapNote(), () => radioBox.checked);
+  const drill: CoachDrillHandler = new CoachDrillHandler(content, undefined, storage);
   const self = createSkeleton({
-    adapter: { content, drill: new CoachDrillHandler(content) },
+    adapter: { content, drill },
     audioContext: ctx as unknown as IAudioContext,
     audioDestination: ctx.destination,
     vadAudioContext: ctx as unknown as IVADAudioContext,
@@ -179,6 +182,8 @@ talkBtn.addEventListener("pointerup", () => bus.dispatchEvent(new CustomEvent("s
 
 resetBtn.addEventListener("click", () => {
   const pack = currentPack();
+  // The session note lives under `radio-coach:<packId>:note`, inside this namespace, so clearing it here
+  // also empties the note and therefore the recap (no extra code needed; see coach-note.test.ts).
   if (pack != null) prefixed(`radio-coach:${pack.id}`).clear();
   line("coach", "Progress for this pack cleared.");
 });

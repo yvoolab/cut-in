@@ -3,8 +3,19 @@ import type { DrillContext, DrillHandler, DrillResult, ReviewItem } from "../../
 import type { CoachContentSource } from "./content.js";
 import { gradeAnswer, words } from "./grade.js";
 import { buildFeedback } from "./feedback.js";
-import { packContext, type Turn } from "./thread.js";
+import { packContext, packContextInfo, type Turn } from "./thread.js";
 import { askAgent, type AgentReply } from "./agent.js";
+import {
+  addMissed,
+  addQuestion,
+  emptyNote,
+  loadNote,
+  recapText,
+  removeMissed,
+  renderNote,
+  saveNote,
+  type SessionNote,
+} from "./note.js";
 
 export interface CoachRequest { mode: "feedback" | "question"; utterance: string; context: string }
 
@@ -39,8 +50,14 @@ const NEXT = /\b(next|continue|carry on|go on|move on|skip)\b/i;
 const TEST_ME = /\b(test|quiz) me\b/i;
 const END_SESSION = /\b(end (the |this )?session|how did i do)\b/i;
 const NEW_SESSION = /new session|start over|from the (start|beginning)/i;
+/** DD-T35: short "new session" / "start over" spoken outside the review prompt. */
+const NEW_SESSION_SHORT = /new session|start over/i;
 const QUESTION = /\?$|^(what|why|how|when|where|who|which|can|could|is|are|does|do)\b/i;
 const RESULT = /\b\d+|\b(increased|reduced|saved|cut|grew|delivered|launched|shipped|won|improved)\b/i;
+
+/** Spoken once per thread when the oldest turns no longer fit the context (DD-T35). */
+export const NUDGE =
+  "We've covered a lot. Say 'test me' to lock it in, or 'new session' and I'll carry the key points over.";
 
 /** Lowercase alphanumerics and dashes, at most 40 chars (stable card ids for model-made quiz items). */
 const slug = (s: string): string =>
@@ -55,15 +72,34 @@ export function interviewGrade(answer: string): 1 | 3 | 4 {
 
 export class CoachDrillHandler implements DrillHandler {
   private thread: Turn[] = [];
+  /** DD-T35: the "we've covered a lot" nudge was already spoken in this thread. */
+  private nudged = false;
+  /** DD-T31/T32: what the learner asked and missed; loaded from and saved to `storage` when given. */
+  private note: SessionNote;
 
   constructor(
     private readonly source: CoachContentSource,
     private readonly fetchFn: typeof fetch | undefined = globalThis.fetch?.bind(globalThis),
-  ) {}
+    private readonly storage?: Storage,
+  ) {
+    this.note = storage != null ? loadNote(storage) : emptyNote();
+  }
 
   /** Playback resumed: the drill-down thread is over. */
   onResume(): void {
     this.thread = [];
+    this.nudged = false;
+  }
+
+  /** DD-T37: spoken recap of the current note (includes what was added this session); null when empty. */
+  recapNote(): string | null {
+    return recapText(this.note);
+  }
+
+  private setNote(note: SessionNote): void {
+    if (note === this.note) return;
+    this.note = note;
+    if (this.storage != null) saveNote(this.storage, note);
   }
 
   async handle(utterance: string, context?: DrillContext): Promise<DrillResult> {
@@ -84,6 +120,12 @@ export class CoachDrillHandler implements DrillHandler {
       return { responseText: "", sessionAction: "end" };
     }
 
+    // DD-T35: "new session" / "start over" outside the review prompt. The skeleton acts on
+    // sessionAction "new" here too (design P5.4), so one utterance starts a new session at once.
+    if (pack.mode === "revise" && NEW_SESSION_SHORT.test(utterance) && words(utterance).length <= 4) {
+      return { responseText: "Starting a new session.", sessionAction: "new" };
+    }
+
     if (seg != null && REPEAT.test(utterance) && words(utterance).length <= 6) return { responseText: seg.text };
 
     if (NEXT.test(utterance) && words(utterance).length <= 6) return { responseText: "Okay. Carrying on." };
@@ -97,7 +139,7 @@ export class CoachDrillHandler implements DrillHandler {
           seg != null
             ? await askAgent(this.fetchFn, {
                 utterance: "Test me on this segment.",
-                context: packContext(seg.text, this.thread),
+                context: packContext(seg.text, this.thread, 2000, renderNote(this.note)),
               })
             : null;
         if (reply?.action === "quiz" && reply.items != null) {
@@ -119,14 +161,26 @@ export class CoachDrillHandler implements DrillHandler {
       return { responseText: text, reviewItems: [card] };
     }
 
-    // revise mode: the model decides what happens next (one attempt only)
+    // revise mode: while a thread is open, any non-control speech counts as a question
+    const isQuestion = seg != null && (QUESTION.test(utterance.trim()) || this.thread.length > 0);
+
+    // the model decides what happens next (one attempt only)
     if (seg != null) {
-      const reply = await askAgent(this.fetchFn, { utterance, context: packContext(seg.text, this.thread) });
-      if (reply != null) return this.fromAgent(utterance, reply);
+      const packed = packContextInfo(seg.text, this.thread, 2000, renderNote(this.note));
+      const reply = await askAgent(this.fetchFn, { utterance, context: packed.text });
+      // Record after the call: this call's own utterance is not echoed back in its context.
+      if (isQuestion) this.setNote(addQuestion(this.note, utterance));
+      if (reply != null) {
+        let nudge: string | undefined;
+        if (packed.dropped > 0 && !this.nudged) {
+          this.nudged = true;
+          nudge = NUDGE;
+        }
+        return this.fromAgent(utterance, reply, nudge);
+      }
     }
 
-    // offline tail; while a thread is open, any non-control speech counts as a question
-    const isQuestion = seg != null && (QUESTION.test(utterance.trim()) || this.thread.length > 0);
+    // offline tail
     const facts = seg?.facts ?? [];
     if (facts.length === 0) return { responseText: "Okay. Carrying on.", ...(isQuestion ? { holdForFollowUp: true } : {}) };
     const i = this.source.currentIndex();
@@ -149,29 +203,37 @@ export class CoachDrillHandler implements DrillHandler {
     return items.map((it) => ({ id: `${this.source.pack.id}:ai:${slug(it.q)}`, question: it.q, answer: it.a }));
   }
 
-  /** Map the model's chosen action onto a DrillResult (design P2.5). */
-  private fromAgent(utterance: string, reply: AgentReply): DrillResult {
+  /** Map the model's chosen action onto a DrillResult (design P2.5). `nudge` is spoken in addition (P5.4). */
+  private fromAgent(utterance: string, reply: AgentReply, nudge?: string): DrillResult {
     const { text } = reply;
     const seg = this.source.currentSegment();
+    // The thread keeps the model text without the nudge.
     if (text.length > 0) this.thread.push({ learner: utterance, coach: text });
     const action = reply.action === "hold" && text.length === 0 ? "continue" : reply.action;
+    const spoken = nudge != null ? [text, nudge].filter(Boolean).join(" ") : text;
 
     switch (action) {
       case "hold":
-        return { responseText: text, holdForFollowUp: true };
+        return { responseText: spoken, holdForFollowUp: true };
       case "continue": {
         const cards = this.factCards();
-        return { responseText: text, ...(cards.length > 0 ? { reviewItems: cards } : {}) };
+        return { responseText: spoken, ...(cards.length > 0 ? { reviewItems: cards } : {}) };
       }
       case "quiz": {
         const quizNow: ReviewItem[] = reply.items != null ? this.aiCards(reply.items) : this.factCards();
-        return { responseText: text, ...(quizNow.length > 0 ? { quizNow } : {}) };
+        return { responseText: spoken, ...(quizNow.length > 0 ? { quizNow } : {}) };
       }
       case "repeat":
-        return { responseText: [text, seg?.text].filter(Boolean).join(" "), contentChanged: true };
+        return { responseText: [spoken, seg?.text].filter(Boolean).join(" "), contentChanged: true };
       case "skip":
-        return { responseText: text, contentChanged: true };
+        return { responseText: spoken, contentChanged: true };
     }
+  }
+
+  /** DD-T34: a wrong answer (grade 1) is remembered as missed; a right one (≥ 3) clears it. */
+  private trackMissed(review: ReviewItem, grade: number): void {
+    if (grade === 1) this.setNote(addMissed(this.note, review.question));
+    else if (grade >= 3) this.setNote(removeMissed(this.note, review.question));
   }
 
   private async answerReview(utterance: string, review: ReviewItem): Promise<DrillResult> {
@@ -179,9 +241,12 @@ export class CoachDrillHandler implements DrillHandler {
       const text =
         (await askCoach(this.fetchFn, { mode: "feedback", utterance, context: review.question })) ??
         buildFeedback(utterance);
-      return { responseText: text, grade: interviewGrade(utterance) };
+      const grade = interviewGrade(utterance);
+      this.trackMissed(review, grade);
+      return { responseText: text, grade };
     }
     const grade = gradeAnswer(utterance, review.answer);
+    this.trackMissed(review, grade);
     const responseText =
       grade === 4 ? "Correct." : grade === 3 ? `Almost. The full answer: ${review.answer}.` : `Not quite. The answer is: ${review.answer}.`;
     return { responseText, grade };
