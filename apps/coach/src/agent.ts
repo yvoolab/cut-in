@@ -30,10 +30,10 @@ export function parseAgentReply(raw: unknown): AgentReply | null {
   return reply;
 }
 
-/** POST /api/coach with mode "agent"; null on any failure or timeout. */
+/** POST /api/coach with mode "agent"; null on any failure or timeout. `lang` (D21) is the practice language. */
 export async function askAgent(
   fetchFn: typeof fetch | undefined,
-  body: { utterance: string; context: string },
+  body: { utterance: string; context: string; lang?: "en" | "fr" },
   timeoutMs = 6000,
 ): Promise<AgentReply | null> {
   if (fetchFn == null) return null;

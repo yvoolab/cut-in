@@ -17,7 +17,8 @@ import {
   type SessionNote,
 } from "./note.js";
 
-export interface CoachRequest { mode: "feedback" | "question"; utterance: string; context: string }
+/** `lang` (D21) is the practice language; absent = "en". */
+export interface CoachRequest { mode: "feedback" | "question"; utterance: string; context: string; lang?: "en" | "fr" }
 
 /** POST /api/coach; null on any failure or timeout (caller falls back offline). */
 export async function askCoach(
@@ -79,10 +80,12 @@ export class CoachDrillHandler implements DrillHandler {
   /** DD-T31/T32: what the learner asked and missed; loaded from and saved to `storage` when given. */
   private note: SessionNote;
 
+  /** `lang` (D21): practice language sent with every /api/coach request. */
   constructor(
     private readonly source: CoachContentSource,
     private readonly fetchFn: typeof fetch | undefined = globalThis.fetch?.bind(globalThis),
     private readonly storage?: Storage,
+    private readonly lang: "en" | "fr" = "en",
   ) {
     this.note = storage != null ? loadNote(storage) : emptyNote();
   }
@@ -143,6 +146,7 @@ export class CoachDrillHandler implements DrillHandler {
             ? await askAgent(this.fetchFn, {
                 utterance: "Test me on this segment.",
                 context: packContext(seg.text, this.thread, 2000, renderNote(this.note)),
+                lang: this.lang,
               })
             : null;
         if (reply?.action === "quiz" && reply.items != null) {
@@ -158,7 +162,7 @@ export class CoachDrillHandler implements DrillHandler {
     if (pack.mode === "interview") {
       const question = seg?.text ?? "";
       const text =
-        (await askCoach(this.fetchFn, { mode: "feedback", utterance, context: question })) ??
+        (await askCoach(this.fetchFn, { mode: "feedback", utterance, context: question, lang: this.lang })) ??
         buildFeedback(utterance);
       const card: ReviewItem = { id: `${pack.id}:q${this.source.currentIndex()}`, question, answer: "" };
       return { responseText: text, reviewItems: [card] };
@@ -170,7 +174,7 @@ export class CoachDrillHandler implements DrillHandler {
     // the model decides what happens next (one attempt only)
     if (seg != null) {
       const packed = packContextInfo(seg.text, this.thread, 2000, renderNote(this.note));
-      const reply = await askAgent(this.fetchFn, { utterance, context: packed.text });
+      const reply = await askAgent(this.fetchFn, { utterance, context: packed.text, lang: this.lang });
       // Record after the call: this call's own utterance is not echoed back in its context.
       if (isQuestion) this.setNote(addQuestion(this.note, utterance));
       if (reply != null) {
@@ -242,7 +246,7 @@ export class CoachDrillHandler implements DrillHandler {
   private async answerReview(utterance: string, review: ReviewItem): Promise<DrillResult> {
     if (this.source.pack.mode === "interview") {
       const text =
-        (await askCoach(this.fetchFn, { mode: "feedback", utterance, context: review.question })) ??
+        (await askCoach(this.fetchFn, { mode: "feedback", utterance, context: review.question, lang: this.lang })) ??
         buildFeedback(utterance);
       const grade = interviewGrade(utterance);
       this.trackMissed(review, grade);

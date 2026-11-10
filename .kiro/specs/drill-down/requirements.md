@@ -125,3 +125,19 @@ Unit tests for each fix with small fixtures modelled on the real file (numbered 
 - **Reply language (found in the muted end-to-end run, same day)**: while a French segment was playing, English questions got French answers and French quiz items, so English answers were graded wrong. The `agent` and local `question` prompts SHALL add: "Always reply in the language of the learner's latest message, even when the material is in another language; quiz items (q and a) too." The Worker's AGENT_SYSTEM SHALL stay byte-identical to `server.mjs`. Re-check after deploy: the model still answered in French (2/2 direct Worker calls). Since speech recognition is English-only, the sentence SHALL instead read: "The learner speaks English (speech recognition is English-only): always reply in English, even when the material is in another language; translate what you use from it, and write quiz items (q and a) in English too." Also: a review answer that already ends in punctuation SHALL NOT get a second full stop ("…réponse..").
 - **Agent timeout (same run)**: "test me" on a segment without facts was aborted by the client after 3 s (the model writes quiz items, so it is slower), and the learner heard "Nothing to test on yet". The client timeout for `agent` calls SHALL be 6 s.
 - **"How did I do" during a quiz (same run)**: said while a quiz question was open, it was graded as a wrong answer and counted. "end session" / "how did I do" (≤ 6 words) SHALL be recognised before review grading: the open question is not rated, the quiz ends, and the D8 review is spoken.
+
+---
+
+# Part 7 — Practice language (D21)
+
+Added 2026-11-10 (product owner): "English first; French just in case; Chinese only helps me understand." Chinese parts of the material keep playing; Chinese is not a practice language.
+
+## D21 Practice language
+- A "Practice language" select on the coach page: **English** (default) / **Français**, remembered per browser.
+- It SHALL set the speech recognition language (`en-US` / `fr-FR`, via the skeleton's existing `lang` option).
+- Requests to `/api/coach` SHALL carry an optional `lang: "en" | "fr"` (absent = `"en"`). The local `server.mjs` and the Worker SHALL add a final line `Reply language: English|French` to the user content, and the agent, question and feedback prompts SHALL say: "Reply in the language named on the 'Reply language' line (English if there is none), even when the material is in another language; translate what you use from it, and write quiz items (q and a) in that language too." (replacing the English-only sentence of D19). AGENT_SYSTEM stays byte-identical between Worker and `server.mjs`; requests without `lang` behave as English.
+- Quiz facts from uploaded notes follow the practice language: English mode as today (English labels, French labels skipped); French mode uses the French labels with "Qu'est-ce que <topic> ?" / "À quoi sert <topic> ?" / "Résumez <topic> en une phrase." and skips the English labels. Interview topic questions: "Explain <topic>." / "Expliquez <topic>."
+- Fixed short coach phrases ("Okay, quiz time.", "Correct.", the session review, the nudge, the recap) stay English for now (French is the fallback language; a later pass may translate them).
+
+## D22 Verification
+Unit tests: select default and persistence; recognition `lang` passed; `lang` sent in requests and absent = English; Worker and server add the "Reply language" line and keep AGENT_SYSTEM identical; French fact mapping and English-label skip; "Expliquez". Existing tests keep passing. A direct Worker call with French chosen and an English-language segment SHALL answer in French (checked by hand after deploy).

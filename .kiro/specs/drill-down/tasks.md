@@ -247,3 +247,9 @@ _Automated part:_ [x] storybook test "storage keys after a run (D18)" in `apps/s
 **DD-T39** — [x] Real-document fixes from the first real upload: DOCX soft breaks (`<w:br/>`, `<w:cr/>`, `<w:tab/>`); label lines mapped to the topic heading (English) or skipped (French, other labels); pronoun / long subjects skipped; full-width "？"; "Explain <topic>." questions for ≥ 3 numbered non-Chinese headings, merged in document order; per-text speech language (`lang.ts`). Code by Kiro; this entry appended by Claude because the Kiro append was refused in non-interactive mode.
 _Req: D19, D20_
 _Test: `apps/coach/src/__tests__/real-docs.test.ts`; real file re-checked by hand (not committed)_
+
+## Part 7 — Practice language (D21–D22)
+
+**DD-T40** — [x] Practice language English / Français: select remembered per browser; recognition `en-US` / `fr-FR`; `lang` sent to `/api/coach`; server and Worker add `Reply language:` and the D21 prompt sentence (AGENT_SYSTEM identical); French facts and "Expliquez". Code by Kiro; this entry appended by Claude (Kiro skipped the whole-file rewrite of this long file).
+_Req: D21, D22_
+_Test: `practice-lang.test.ts`, server and Worker tests; deployed Worker a50b2a71 answers French for `lang: "fr"`, English for none/en; muted e2e in both languages on the real file_

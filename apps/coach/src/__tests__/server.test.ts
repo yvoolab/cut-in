@@ -22,6 +22,10 @@ type ServerModule = {
 const SERVER: string = "../../../../server.mjs";
 const m = (await import(SERVER)) as ServerModule;
 
+/** D21: the sentence every coach prompt ends with. */
+const REPLY_RULE =
+  "Reply in the language named on the 'Reply language' line (English if there is none), even when the material is in another language; translate what you use from it, and write quiz items (q and a) in that language too.";
+
 describe("server.mjs", () => {
   it("serves only the allowed folders, no traversal", () => {
     expect(m.resolvePath("/apps/coach/")).toBe("apps/coach/index.html");
@@ -112,7 +116,7 @@ describe("server.mjs", () => {
     expect(calls[0]).toBe("https://api.anthropic.com/v1/messages");
   });
 
-  it("coach(): drill-down prompts (DD-T8) — question allows earlier turns and 'no idea'; feedback unchanged; long context whole", async () => {
+  it("coach(): drill-down prompts (DD-T8, D21) — question allows earlier turns and 'no idea'; feedback + D21 sentence; long context whole", async () => {
     const sent: Array<{ system: string; messages: Array<{ content: string }> }> = [];
     const stub = (async (_url: string, init: RequestInit) => {
       sent.push(JSON.parse(init.body as string));
@@ -125,15 +129,47 @@ describe("server.mjs", () => {
     expect(q).toMatch(/no idea/);
     expect(q).toContain("two short spoken sentences");
     expect(q).toContain("No markdown");
+    expect(q.endsWith(REPLY_RULE)).toBe(true);
+    expect(q).not.toContain("always reply in English");
 
     await m.coach({ mode: "feedback", utterance: "I did it", context: "Q?" }, stub, "k", {});
     expect(sent[1]!.system).toBe(
-      "You are a concise interview coach. The user answered, out loud, the interview question given as context. Reply in at most two short spoken sentences: one strength, one concrete improvement. No lists, no markdown.",
+      `You are a concise interview coach. The user answered, out loud, the interview question given as context. Reply in at most two short spoken sentences: one strength, one concrete improvement. No lists, no markdown. ${REPLY_RULE}`,
     );
 
     const long = "x".repeat(2000);
     await m.coach({ mode: "question", utterance: "why?", context: long }, stub, "k", {});
     expect(sent[2]!.messages[0]!.content).toContain(`Context: ${long}\n\n`);
+  });
+
+  it("coach(): D21 — direct path ends the user content with the Reply language line (fr → French, else English)", async () => {
+    const sent: Array<{ messages: Array<{ content: string }> }> = [];
+    const stub = (async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(init.body as string));
+      return new Response(JSON.stringify({ content: [{ type: "text", text: "ok" }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const base = { mode: "question", utterance: "why?", context: "Material." };
+    await m.coach({ ...base, lang: "fr" }, stub, "k", {});
+    await m.coach(base, stub, "k", {});
+    await m.coach({ ...base, lang: "en" }, stub, "k", {});
+    await m.coach({ ...base, lang: "de" }, stub, "k", {});
+    await m.coach({ ...base, lang: 5 }, stub, "k", {});
+    expect(sent[0]!.messages[0]!.content).toBe("Context: Material.\n\nUser said: why?\nReply language: French");
+    for (const s of sent.slice(1)) expect(s.messages[0]!.content).toBe("Context: Material.\n\nUser said: why?\nReply language: English");
+  });
+
+  it("coach(): D21 — proxy path forwards the validated lang (absent/invalid → en)", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const stub = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(init.body as string));
+      return new Response(JSON.stringify({ text: "ok" }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const proxy = { url: "https://p.example", token: "t" };
+    const base = { mode: "feedback", utterance: "Hi", context: "ctx" };
+    await m.coach({ ...base, lang: "fr" }, stub, undefined, proxy);
+    await m.coach(base, stub, undefined, proxy);
+    await m.coach({ ...base, lang: "xx" }, stub, undefined, proxy);
+    expect(bodies.map((b) => b["lang"])).toEqual(["fr", "en", "en"]);
   });
 });
 
@@ -142,8 +178,10 @@ describe("server.mjs agent mode (DD-T12)", () => {
   const anthropic = (reply: unknown) =>
     JSON.stringify({ content: [{ type: "text", text: typeof reply === "string" ? reply : JSON.stringify(reply) }] });
 
-  it("AGENT_SYSTEM carries the key phrases", () => {
+  it("AGENT_SYSTEM carries the key phrases and the D21 sentence", () => {
     for (const p of ["hold", "continue", "quiz", "repeat", "skip", "no idea"]) expect(m.AGENT_SYSTEM).toContain(p);
+    expect(m.AGENT_SYSTEM.endsWith(REPLY_RULE)).toBe(true);
+    expect(m.AGENT_SYSTEM).not.toContain("always reply in English");
   });
 
   it("direct path: agent system, schema, 400 tokens, no caller-supplied system; parses the reply", async () => {
@@ -162,7 +200,21 @@ describe("server.mjs agent mode (DD-T12)", () => {
     expect(sent[0]!.body["output_config"]).toEqual({ format: { type: "json_schema", schema: m.AGENT_SCHEMA } });
   });
 
-  it("proxy path: forwards mode agent with the bearer token and no system", async () => {
+  it("D21 direct path: final 'Reply language' line follows lang (fr → French, absent/invalid → English)", async () => {
+    const contents: string[] = [];
+    const stub = (async (_url: string, init: RequestInit) => {
+      contents.push((JSON.parse(init.body as string) as { messages: Array<{ content: string }> }).messages[0]!.content);
+      return new Response(anthropic({ text: "ok", action: "hold" }), { status: 200 });
+    }) as unknown as typeof fetch;
+    await m.coachAgent({ ...body, lang: "fr" }, stub, "k", {});
+    await m.coachAgent(body, stub, "k", {});
+    await m.coachAgent({ ...body, lang: "zz" }, stub, "k", {});
+    expect(contents[0]).toBe("Context: Material.\n\nUser said: so what is a token?\nReply language: French");
+    expect(contents[1]).toBe("Context: Material.\n\nUser said: so what is a token?\nReply language: English");
+    expect(contents[2]).toBe(contents[1]);
+  });
+
+  it("proxy path: forwards mode agent with the bearer token, no system, and the lang (default en)", async () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const stub = (async (url: string, init: RequestInit) => {
       calls.push({ url, init });
@@ -174,7 +226,10 @@ describe("server.mjs agent mode (DD-T12)", () => {
     expect(calls[0]!.url).toBe("https://p.example/v1/coach");
     expect((calls[0]!.init.headers as Record<string, string>)["authorization"]).toBe("Bearer t");
     const sent = JSON.parse(calls[0]!.init.body as string);
-    expect(sent).toEqual({ mode: "agent", utterance: body.utterance, context: body.context });
+    expect(sent).toEqual({ mode: "agent", utterance: body.utterance, context: body.context, lang: "en" });
+
+    await m.coachAgent({ ...body, lang: "fr" }, stub, undefined, { url: "https://p.example", token: "t" });
+    expect(JSON.parse(calls[1]!.init.body as string).lang).toBe("fr");
   });
 
   it("normalisation: unknown action → hold; items only for quiz; cap 3; bad entries removed", () => {

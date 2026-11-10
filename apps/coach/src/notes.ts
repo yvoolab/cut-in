@@ -1,6 +1,9 @@
 /** Pasted notes → revise pack (C2); pasted questions → interview pack (D13). */
 import type { Fact, Pack, Segment } from "./packs.js";
 
+/** Practice language (D21). English is the default and behaves exactly as before. */
+export type PracticeLang = "en" | "fr";
+
 const DEF = /^\s*([^:\-–.?!]{2,60}?)\s*(?::|\s[-–]\s)\s*(.+?)\s*$/; // "Term: def" / "Term - def"
 const IS = /^\s*(.{2,60}?)\s+(?:is|are)\s+(.+?)[.!]?\s*$/i;            // "X is Y."
 
@@ -23,10 +26,24 @@ export function headingOf(line: string): string | null {
   return topic;
 }
 
-function labelFact(label: string, text: string, topic: string | null): Fact | null {
+function labelFact(label: string, text: string, topic: string | null, lang: PracticeLang): Fact | null {
   const a = text.trim().replace(/[.!]$/, "");
   if (topic == null || a.length === 0) return null;
-  switch (label.toLowerCase().replace(/-/g, " ")) {
+  const key = label.toLowerCase().replace(/-/g, " ");
+  if (lang === "fr") {
+    // D21: only the French labels make quiz facts; English labels are skipped.
+    switch (key) {
+      case "définition":
+        return { q: `Qu'est-ce que ${topic} ?`, a };
+      case "rôle":
+        return { q: `À quoi sert ${topic} ?`, a };
+      case "mémoire en une phrase":
+        return { q: `Résumez ${topic} en une phrase.`, a };
+      default:
+        return null;
+    }
+  }
+  switch (key) {
     case "definition":
       return { q: `What is ${topic}?`, a };
     case "role":
@@ -41,9 +58,9 @@ function labelFact(label: string, text: string, topic: string | null): Fact | nu
 }
 
 /** `topic` is the current numbered heading, used by label lines like "Definition: …". */
-export function extractFact(sentence: string, topic: string | null = null): Fact | null {
+export function extractFact(sentence: string, topic: string | null = null, lang: PracticeLang = "en"): Fact | null {
   const lm = LABEL.exec(unbold(sentence));
-  if (lm != null) return labelFact(lm[1]!, lm[2]!, topic);
+  if (lm != null) return labelFact(lm[1]!, lm[2]!, topic, lang);
   const d = DEF.exec(sentence);
   const m = d ?? IS.exec(sentence);
   if (m == null) return null;
@@ -51,7 +68,7 @@ export function extractFact(sentence: string, topic: string | null = null): Fact
   if (d == null && (BAD_SUBJECT.test(term) || term.split(/\s+/).length > 4)) return null;
   const def = m[2]!.trim().replace(/[.!]$/, "");
   if (def.length === 0) return null;
-  return { q: `What is ${term}?`, a: def };
+  return { q: lang === "fr" ? `Qu'est-ce que ${term} ?` : `What is ${term}?`, a: def };
 }
 
 /** Split into sentences, keeping "Term: def" lines and heading lines whole. */
@@ -63,7 +80,7 @@ function sentences(block: string): string[] {
     .filter((s) => s.length > 0);
 }
 
-export function parseNotes(raw: string, now = Date.now()): Pack {
+export function parseNotes(raw: string, now = Date.now(), lang: PracticeLang = "en"): Pack {
   let topic: string | null = null;
   const segments: Segment[] = raw
     .split(/\n\s*\n/)
@@ -80,7 +97,7 @@ export function parseNotes(raw: string, now = Date.now()): Pack {
             topic = h;
             continue;
           }
-          const f = extractFact(s, topic);
+          const f = extractFact(s, topic, lang);
           if (f != null) facts.push(f);
         }
         out.push(facts.length > 0 ? { text: part.join(" "), facts } : { text: part.join(" ") });
@@ -92,11 +109,16 @@ export function parseNotes(raw: string, now = Date.now()): Pack {
 
 /**
  * Each line ending with "?" or the full-width "？" (list markers stripped) becomes one interview question.
- * Numbered topic headings (not containing Chinese characters) add "Explain <topic>." questions (D19/D20):
+ * Numbered topic headings (not containing Chinese characters) add "Explain <topic>." questions (D19/D20)
+ * ("Expliquez <topic>." in French mode, D21):
  * always when there are 3 or more, merged with the question lines in document order; as a fallback when
  * there are no question lines at all. `note` says so.
  */
-export function parseQuestionsWithNote(raw: string, now = Date.now()): { pack: Pack; note: string | null } {
+export function parseQuestionsWithNote(
+  raw: string,
+  now = Date.now(),
+  lang: PracticeLang = "en",
+): { pack: Pack; note: string | null } {
   const lines = raw.split(/\n+/);
   const topicOf = (l: string): string | null => {
     const t = headingOf(l);
@@ -115,7 +137,7 @@ export function parseQuestionsWithNote(raw: string, now = Date.now()): { pack: P
     if (q != null) texts.push(q);
     else if (useTopics) {
       const t = topicOf(l);
-      if (t != null) texts.push(`Explain ${t}.`);
+      if (t != null) texts.push(lang === "fr" ? `Expliquez ${t}.` : `Explain ${t}.`);
     }
   }
   let note: string | null = null;
@@ -128,6 +150,6 @@ export function parseQuestionsWithNote(raw: string, now = Date.now()): { pack: P
   return { pack: { id: `questions-${now}`, title: "My questions", mode: "interview", segments }, note };
 }
 
-export function parseQuestions(raw: string, now = Date.now()): Pack {
-  return parseQuestionsWithNote(raw, now).pack;
+export function parseQuestions(raw: string, now = Date.now(), lang: PracticeLang = "en"): Pack {
+  return parseQuestionsWithNote(raw, now, lang).pack;
 }

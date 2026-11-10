@@ -8,7 +8,7 @@ import {
   type SkeletonController,
 } from "../../../skeleton/src/index.js";
 import { SAMPLE_PACKS, type Pack } from "./packs.js";
-import { parseNotes, parseQuestionsWithNote } from "./notes.js";
+import { parseNotes, parseQuestionsWithNote, type PracticeLang } from "./notes.js";
 import { CoachContentSource } from "./content.js";
 import { CoachDrillHandler } from "./drill.js";
 import { loadNotesFile, startSleepTimer } from "./radio.js";
@@ -21,6 +21,7 @@ const upload = $("upload");
 const fileIn = $<HTMLInputElement>("file");
 const useAs = $<HTMLSelectElement>("useas");
 const radioBox = $<HTMLInputElement>("radio");
+const langSel = $<HTMLSelectElement>("lang");
 const sleepSel = $<HTMLSelectElement>("sleep");
 const startBtn = $<HTMLButtonElement>("start");
 const pauseBtn = $<HTMLButtonElement>("pause");
@@ -32,6 +33,12 @@ const log = $("log");
 const RADIO_KEY = "radio-coach:radio";
 radioBox.checked = localStorage.getItem(RADIO_KEY) === "1";
 radioBox.addEventListener("change", () => localStorage.setItem(RADIO_KEY, radioBox.checked ? "1" : "0"));
+
+// D21: practice language, English by default, remembered per browser.
+const LANG_KEY = "radio-coach:lang";
+langSel.value = localStorage.getItem(LANG_KEY) === "fr" ? "fr" : "en";
+langSel.addEventListener("change", () => localStorage.setItem(LANG_KEY, langSel.value === "fr" ? "fr" : "en"));
+const practiceLang = (): PracticeLang => (langSel.value === "fr" ? "fr" : "en");
 
 for (const p of SAMPLE_PACKS) packSel.add(new Option(p.title, p.id));
 packSel.add(new Option("My notes (paste or upload below)", "notes"));
@@ -64,18 +71,20 @@ function currentPack(announce = false): Pack | null {
   if (packSel.value !== "notes") return SAMPLE_PACKS.find((p) => p.id === packSel.value) ?? null;
   if (notes.value.trim().length === 0) return null;
   const questions = useAs.value === "questions";
-  // Stable id from the text, so the same notes resume where they left off.
+  const lang = practiceLang();
+  // Stable id from the text, so the same notes resume where they left off. French packs get their own
+  // progress (their quiz questions differ); English ids are unchanged.
   let h = 0;
   for (const ch of notes.value) h = (h * 31 + ch.charCodeAt(0)) | 0;
   let pack: Pack;
   if (questions) {
-    const r = parseQuestionsWithNote(notes.value);
+    const r = parseQuestionsWithNote(notes.value, Date.now(), lang);
     pack = r.pack;
     // D19: no "?" lines but numbered headings → one "Explain <topic>." question per heading; say so.
     if (announce && r.note != null) startNote = r.note;
-  } else pack = parseNotes(notes.value);
+  } else pack = parseNotes(notes.value, Date.now(), lang);
   if (pack.segments.length === 0) return null;
-  return { ...pack, id: `${questions ? "questions" : "notes"}-${(h >>> 0).toString(36)}` };
+  return { ...pack, id: `${questions ? "questions" : "notes"}-${(h >>> 0).toString(36)}${lang === "fr" ? "-fr" : ""}` };
 }
 
 /** Speech volume; the sleep timer fades it out. */
@@ -84,7 +93,7 @@ let volume = 1;
 function say(text: string): Promise<void> {
   return new Promise((resolve) => {
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = pickSpeechLang(text); // D19: Chinese / French text gets its own voice; recognition stays English
+    u.lang = pickSpeechLang(text); // D19: Chinese / French text gets its own voice
     u.volume = volume;
     u.onend = () => resolve();
     u.onerror = () => resolve(); // "interrupted" on barge-in
@@ -138,10 +147,11 @@ startBtn.addEventListener("click", async () => {
   const w = window as unknown as SRWindow;
   const SR = w.SpeechRecognition ?? w.webkitSpeechRecognition;
   const storage = prefixed(`radio-coach:${pack.id}`);
+  const lang = practiceLang(); // D21: read once per start; changing the select applies at the next Start
   // DD-T36/T37: the recap reads the handler's current note (so "new session" recaps include what was just
   // added). It is read lazily, when the recap is about to play, so the handler may be created after the source.
   const content: CoachContentSource = new CoachContentSource(pack, () => drill.recapNote(), () => radioBox.checked);
-  const drill: CoachDrillHandler = new CoachDrillHandler(content, undefined, storage);
+  const drill: CoachDrillHandler = new CoachDrillHandler(content, undefined, storage, lang);
   const self = createSkeleton({
     adapter: { content, drill },
     audioContext: ctx as unknown as IAudioContext,
@@ -149,6 +159,7 @@ startBtn.addEventListener("click", async () => {
     vadAudioContext: ctx as unknown as IVADAudioContext,
     getUserMedia: (c) => navigator.mediaDevices.getUserMedia(c),
     speechRecognitionFactory: SR != null ? () => new SR() : null,
+    lang: lang === "fr" ? "fr-FR" : "en-US",
     speak: say,
     cancelSpeech: () => speechSynthesis.cancel(),
     sessionStorage: storage,
