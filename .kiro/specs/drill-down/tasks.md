@@ -253,3 +253,9 @@ _Test: `apps/coach/src/__tests__/real-docs.test.ts`; real file re-checked by han
 **DD-T40** — [x] Practice language English / Français: select remembered per browser; recognition `en-US` / `fr-FR`; `lang` sent to `/api/coach`; server and Worker add `Reply language:` and the D21 prompt sentence (AGENT_SYSTEM identical); French facts and "Expliquez". Code by Kiro; this entry appended by Claude (Kiro skipped the whole-file rewrite of this long file).
 _Req: D21, D22_
 _Test: `practice-lang.test.ts`, server and Worker tests; deployed Worker a50b2a71 answers French for `lang: "fr"`, English for none/en; muted e2e in both languages on the real file_
+
+## Part 8 — Public URL (D23–D24)
+
+**DD-T41** — [x] Public deployment: `scripts/build-site.mjs` → `deploy/public/` (41 files, no `.ts`/tests/maps); front Worker `radio-coach` (static assets, `/api/coach` proxy via service binding `MLAT`, token as Worker secret, 30 req/60 s per IP → 429, upstream failure → 503); mlat-api coach sub-cap `COACH_CAP_USD = 5`. Live: https://radio-coach.yvoolab.workers.dev. Code by Kiro; entry appended by Claude.
+_Req: D23, D24_
+_Test: `node --test deploy/src/index.test.mjs` (11); mlat-api `worker.test.mjs` (33); live curl (pages 200, `.ts` 404, GET 405, bad body 400, agent 200 EN/FR); muted e2e on the public URL with the real file_

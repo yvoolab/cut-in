@@ -141,3 +141,21 @@ Added 2026-11-10 (product owner): "English first; French just in case; Chinese o
 
 ## D22 Verification
 Unit tests: select default and persistence; recognition `lang` passed; `lang` sent in requests and absent = English; Worker and server add the "Reply language" line and keep AGENT_SYSTEM identical; French fact mapping and English-label skip; "Expliquez". Existing tests keep passing. A direct Worker call with French chosen and an English-language segment SHALL answer in French (checked by hand after deploy).
+
+---
+
+# Part 8 — Public URL (D23)
+
+Added 2026-11-11 (product owner approved): the submission needs a working URL judges can open, and a phone needs a public HTTPS address for the microphone. Today the app only runs on `127.0.0.1:8787`.
+
+## D23 Public deployment
+- A new Cloudflare Worker `radio-coach` (folder `deploy/`, its own `wrangler.toml`, `workers_dev = true`) SHALL serve the built site as static assets and handle `POST /api/coach`. `GET /` redirects to `/apps/coach/`; `/apps/storybook/` is served too.
+- Site build: a script `scripts/build-site.mjs` (node stdlib only) SHALL copy exactly what `server.mjs` allows today (`apps/` HTML and assets the pages load, `dist/`, `node_modules/ts-fsrs/dist/`, `node_modules/pdfjs-dist/build/`) into `deploy/public/` at the same paths, skipping `.ts` sources, tests and `.map` files. `deploy/public/` is git-ignored.
+- `/api/coach` SHALL forward `{ mode, utterance, context, lang }` to `https://mlat-api.yvoolab.workers.dev/v1/coach` with `Authorization: Bearer <COACH_TOKEN>` (Worker secret, never in the assets or the response), same validation as `server.mjs` (body ≤ 10 000 bytes, known modes, strings), 503 on any upstream failure so the page falls back to its offline rules.
+- Per-IP rate limit on `/api/coach`: 30 requests per 60 s via the Workers rate-limiting binding; over the limit → 429 (the page treats it like 503: offline fallback).
+- The mlat-api Worker SHALL keep a coach-only monthly sub-cap: spend of `/v1/coach` also counted under `coachspend:YYYY-MM`; at `COACH_CAP_USD` (default 5) `/v1/coach` returns 503 while `/v1/alt` keeps working under the shared `MONTHLY_CAP_USD`.
+- No change to the app's code paths beyond what is needed (the page already calls the relative `/api/coach`).
+
+## D24 Verification
+Unit tests: build script copies the allowed paths only (no `.ts`, no tests, no secrets); front Worker validates bodies, forwards `lang`, never echoes the token, maps upstream errors to 503, returns 429 over the limit; mlat-api sub-cap blocks `/v1/coach` at the cap and leaves `/v1/alt` alone. After deploy, by hand: the page loads over HTTPS, `/api/coach` answers, a wrong method/body is rejected, and the coach works on a phone (real-voice run with the product owner).
+- **Upstream call (found at first deploy, 2026-11-11)**: a Worker cannot fetch another Worker's `workers.dev` URL on the same account (every `/api/coach` call returned 503 in 0.1 s). The front Worker SHALL call mlat-api through a service binding `MLAT` (`[[services]] binding = "MLAT", service = "mlat-api"`), falling back to `COACH_UPSTREAM` only when the binding is absent (local tests).

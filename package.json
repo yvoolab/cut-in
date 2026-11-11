@@ -9,6 +9,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p skeleton && tsc --noEmit -p tsconfig.json",
     "build": "tsc -p tsconfig.build.json",
+    "build:site": "node scripts/build-site.mjs",
     "start": "npm run build && node server.mjs"
   },
   "devDependencies": {
