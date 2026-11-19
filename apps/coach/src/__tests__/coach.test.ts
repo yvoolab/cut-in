@@ -110,7 +110,7 @@ describe("drill handler (C4–C6)", () => {
     const online = await at(interview, 0, okFetch("Strong answer. Quantify the deadline."));
     const r1 = await online.handle("I planned the work and we delivered on time.");
     expect(r1.responseText).toBe("Strong answer. Quantify the deadline.");
-    expect(r1.reviewItems).toEqual([{ id: "behavioural:q0", question: interview.segments[0]!.text, answer: "" }]);
+    expect(r1.reviewItems).toEqual([{ id: "ai-engineer:q0", question: interview.segments[0]!.text, answer: "" }]);
 
     const offline = await at(interview, 0, downFetch);
     expect((await offline.handle("I worked hard.")).responseText).toMatch(/say more/);

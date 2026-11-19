@@ -38,7 +38,7 @@ type CoachSnapshot = { segmentIndex: number }
 ## Module responsibilities
 
 ### packs.ts
-Exports `SAMPLE_PACKS: Pack[]` — one `revise` pack (e.g. HTTP status codes) and one `interview` pack (e.g. behavioural questions). No runtime dependencies.
+Exports `SAMPLE_PACKS: Pack[]` — one `revise` pack (e.g. HTTP status codes) and one `interview` pack (AI engineer interview questions). No runtime dependencies.
 
 ### notes.ts — C2
 `parseNotes(raw: string): Pack`
