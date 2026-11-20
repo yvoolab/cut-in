@@ -44,59 +44,59 @@ export const SAMPLE_PACKS: Pack[] = [
     segments: [
       {
         text: "What is RAG, and why would you use it?",
-        answer: "RAG, or Retrieval-Augmented Generation, first retrieves relevant information from an external knowledge source, then gives it to the model to generate the answer. It reduces hallucinations, improves accuracy, and keeps answers aligned with company knowledge. In one line: retrieve first, then generate.",
+        answer: "Definition: RAG, or Retrieval-Augmented Generation, is a method that first retrieves relevant information from an external knowledge source and then provides that information to a large language model to generate an answer. Role: It reduces hallucinations, improves accuracy, and makes answers more aligned with company knowledge. One-line memory: Retrieve first, then generate.",
       },
       {
         text: "When is fine-tuning worth it, and when is it not?",
-        answer: "Fine-tuning is worth it when you need consistent behavior that prompting alone cannot reliably achieve, such as a fixed style, a fixed output format, or stable results on a specialized task at scale. It is not worth it when the real problem is missing knowledge, where RAG is the better choice, or when prompt engineering already gives acceptable results at lower cost. In one line: fine-tuning solves behavior consistency, not access to external knowledge.",
+        answer: "Definition: Fine-tuning means continuing to train a base model on task-specific data so that it learns to produce a more stable and consistent behavior. Role: It becomes valuable when you need the model to produce the same style, the same format, or stable results on a specialized task over time and at scale. Model answer: Fine-tuning is worth it when you need consistent behavior that prompting alone cannot reliably achieve, such as domain-specific style, structured output patterns, or specialized task performance at scale. It is usually not worth it when the main problem is missing knowledge, because in that case RAG is often a better choice. It may also be unnecessary if prompt engineering already gives acceptable results at lower cost and with more flexibility. One-line memory: Fine-tuning solves behavior consistency, not external knowledge access.",
       },
       {
         text: "What can prompt engineering do, and where are its limits?",
-        answer: "Prompt engineering guides the model to understand the task, follow a required format, control tone, and improve output quality without changing the model itself. It is the first method to try because it is fast, flexible, and cheap. Its limits: it adds no new knowledge, and it cannot guarantee stable behavior across all inputs. For missing knowledge use RAG; for long-term consistency consider fine-tuning.",
+        answer: "Definition: Prompt engineering helps guide a model to understand the task more clearly, follow a required format, control tone, and improve output quality without changing the model itself. Role: It is often the first method to try because it is fast, flexible, and relatively low cost. Suggested answer: Prompt engineering helps guide a model to understand the task more clearly, follow a required format, control tone, and improve output quality without changing the model itself. It is often the first method to try because it is fast, flexible, and relatively low cost. Its limits are that it does not actually add new knowledge to the model, and it cannot always guarantee stable behavior across all inputs. If the main problem is missing knowledge, RAG is usually a better choice. If the main problem is long-term consistency, fine-tuning may be more suitable. One-line memory: Prompt engineering improves how you guide the model, but it does not add knowledge or guarantee long-term stability.",
       },
       {
         text: "What is the difference between an agent and a workflow?",
-        answer: "A workflow is a predefined sequence of steps. An agent decides its own steps as it goes. In one line: in a workflow the path is fixed in advance; with an agent the path is decided dynamically.",
+        answer: "Definition: A workflow is usually a predefined sequence of steps. An agent emphasizes autonomous decision-making. One-line memory: Workflow means the path is predefined; agent means the path is decided dynamically.",
       },
       {
         text: "What causes hallucinations, and how do you reduce them?",
-        answer: "Hallucinations happen when the model produces a plausible answer without reliable evidence behind it. The key is to design the system so that it does not answer when reliable evidence is missing: ground answers in verifiable external information, use threshold checks, refusal and fallback strategies, and keep improving through evaluation and monitoring.",
+        answer: "Definition: The key to handling hallucinations is designing the system so that it does not answer when reliable evidence is missing. One-line memory: Answer when there is evidence; do not force an answer when there is none. A common approach is to ground answers in verifiable external information, use threshold checks, refusal behavior, and fallback strategies, and continuously improve through evaluation and monitoring.",
       },
       {
         text: "How do you evaluate an AI application?",
-        answer: "Evaluating an AI application is not only about model accuracy. You assess both technical performance and business impact. A complete evaluation includes offline evaluation before release and online evaluation in production.",
+        answer: "Evaluating an AI application is not only about whether the model is accurate. You also need to assess both technical performance and business impact. A complete evaluation usually includes both offline and online evaluation.",
       },
       {
         text: "How do you balance latency, cost, and quality?",
-        answer: "Latency, cost, and quality usually cannot all be optimized at the same time, so you make trade-offs. The key is to find the right balance for the business scenario.",
+        answer: "In AI applications, latency, cost, and quality usually cannot all be optimized at the same time, so trade-offs are necessary. The key is to find the right balance for the business scenario.",
       },
       {
         text: "What are embeddings, and how does vector retrieval work?",
-        answer: "Embeddings are numerical vectors that capture the meaning of text. Vector retrieval finds relevant content by measuring the similarity between the query vector and the stored vectors.",
+        answer: "Definition: Embeddings are numerical vector representations that capture semantic meaning. Vector retrieval finds relevant content based on similarity between those vectors.",
       },
       {
         text: "When should you not use an LLM?",
-        answer: "Not every problem fits an LLM. Do not use one when you do not need generation, when you need strict determinism, or when the risk is high and governance is weak.",
+        answer: "Definition: Not every problem is a good fit for an LLM. One-line memory: Do not use an LLM when you do not need generation, when you need strict determinism, or when risk is high and governance is weak.",
       },
       {
         text: "What enterprise constraints must an AI system work under?",
-        answer: "In an enterprise, an AI system must work under constraints on permissions, observability, data security, and compliance. In practice that means access control such as single sign-on and role-based access, plus logs, metrics, tracing, and alerting.",
+        answer: "Definition: In enterprise settings, AI systems must operate under constraints related to permissions, observability, data security, and compliance. Tool-anchored version: permission control: SSO, OAuth, RBAC, ABAC. logs: ELK, OpenSearch, Splunk. metrics: Prometheus, Grafana, Datadog, CloudWatch. tracing: OpenTelemetry, Jaeger, Tempo, Datadog APM. alerting: PagerDuty, Opsgenie, Slack, Teams. AI / ML platforms: Databricks, Azure ML, SageMaker, Vertex AI.",
       },
       {
         text: "Which tools must an AI engineer master, and which is it enough to know?",
-        answer: "An AI engineer does not need to master every tool. Be strong in a few core tools, understand the full system, and know how to adapt across stacks.",
+        answer: "An AI engineer does not need to master every tool, but should be strong in a few core tools, understand the full system, and know how to adapt across stacks.",
       },
       {
         text: "What does a platform like Databricks, Azure ML, SageMaker, or Vertex AI actually do?",
-        answer: "Platforms like Databricks, Azure ML, SageMaker, and Vertex AI are engineering platforms that move machine learning and AI applications from development to production. They cover data processing, experiment management, model training, deployment, inference, and part of monitoring and governance.",
+        answer: "Platforms like Databricks, Azure ML, SageMaker, and Vertex AI are engineering platforms that help teams move machine learning or AI applications from development to production. They usually cover data processing, experiment management, model training, deployment, inference, and parts of monitoring and governance.",
       },
       {
         text: "How do you put a model into production, serve it through an API, and run batch and online inference?",
-        answer: "Deploying a model means turning a trained model into a service that other systems can call, usually through an API. Online inference is for users who need an immediate result. Batch inference is for large-scale processing that does not need an immediate return.",
+        answer: "Deploying a model usually means turning a trained model into a service that other systems can call. A common way to do that is to expose it through an API, so that frontend applications, backend services, or other systems can send requests and receive predictions or generated outputs. Online inference is used when users need immediate results, while batch inference is used for large-scale processing that does not require immediate return.",
       },
       {
         text: "How do vector databases, reranking, and fallback fit together?",
-        answer: "Documents are stored in a vector database. The question is turned into an embedding and used to retrieve candidate passages. A reranking step then improves the order of the results. If the results are still not reliable enough, the system falls back: keyword search, asking for more context, refusing to answer, or escalating to a human.",
+        answer: "A typical retrieval pipeline works like this: documents are first stored in a vector database, and when a user asks a question, the query is also converted into an embedding. The system then uses that query vector to retrieve candidate passages. Many systems then add a reranking step to improve the order of results. If the results are still not reliable enough, the system triggers fallback, such as keyword search, asking for more context, refusing to answer, or escalating to a human.",
       },
     ],
   },
