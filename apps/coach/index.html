@@ -64,6 +64,7 @@
         <option value="fr">Français</option>
       </select>
     </label>
+    <label>Voice <select id="voice" aria-label="Voice"></select></label>
     <label>Sleep timer
       <select id="sleep" aria-label="Sleep timer">
         <option value="0">Off</option>
@@ -81,9 +82,10 @@
   </div>
   <button id="enable" hidden>No sound yet. Tap here to enable sound.</button>
   <p>State: <span id="state" class="state">IDLE</span></p>
+  <p id="status" class="hint" aria-live="polite"></p>
   <p class="hint">Start: begin, and allow the microphone. Pause: pause or resume while the coach is reading. Hold to talk: keep it pressed while you speak and release when you are done (use it when the coach does not hear you). Reset progress: forget where you were in this pack. Say "repeat" to hear a part again. In Radio mode the material loops until you stop it or the timer ends.</p>
   <div id="log" aria-live="polite"></div>
-  <p id="diag" class="hint"></p>
+  <p id="diag" class="hint" hidden></p>
 </main>
 <script type="module" src="/dist/apps/coach/src/main.js"></script>
 </body>

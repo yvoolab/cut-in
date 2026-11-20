@@ -143,7 +143,12 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     audioContext,
     destination: audioDestination,
     eventTarget: bus,
-    speakText: speak,
+    // C9: caption content lines like replies. Replies and review questions call `speak`
+    // directly (and caption themselves), so only the player's content chunks go through here.
+    speakText: (text: string) => {
+      onTranscript?.("coach", text);
+      return speak(text);
+    },
     ...(cancelSpeech !== undefined ? { cancelSpeech } : {}),
   });
 

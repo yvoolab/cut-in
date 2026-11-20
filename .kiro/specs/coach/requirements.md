@@ -25,3 +25,17 @@ The server SHALL read the API key from its environment only and SHALL never send
 
 ## C7 Browser demo
 The app SHALL run as a static page served by a stdlib-only Node server (`server.mjs`), with pack picker, notes box, start / pause buttons, a live state label (PLAY / LISTEN / DRILL / PAUSED) and a transcript of the last turn.
+
+## C8 Time to answer in interview mode
+Added 2026-11-20 after the product owner's first real-voice test on a phone: the questions were read one after another with no time to answer.
+WHILE in `interview` mode AND Radio is off, AFTER a question has been read THE SYSTEM SHALL wait up to 20 seconds for the learner to start answering before it reads the next question. Speaking (or Hold to talk) during that wait answers that question. In Radio mode the questions keep following each other without a wait, as today. `revise` mode is unchanged.
+
+## C9 Captions for everything the coach says
+Added 2026-11-20 (product owner: "without captions I cannot tell whether it is broken or I should keep waiting").
+WHEN the coach starts speaking any line, including content segments, interview questions and the recap, THE SYSTEM SHALL show that line in the transcript (`onTranscript("coach", text)`), not only replies and review questions.
+
+## C10 Status in plain words
+The page SHALL show, next to the state label, one plain sentence that says what is happening and what the learner can do: the coach is speaking; it is the learner's turn to answer; it is listening; it is thinking; paused; press Start.
+
+## C11 Voice choice
+The page SHALL let the learner choose the voice among those the browser offers for the practice language, remember the choice per browser, and by default prefer a higher-quality voice when the browser lists one (names marked Premium, Enhanced, Natural, Siri or Google) over the basic system voice.

@@ -22,6 +22,7 @@ const fileIn = $<HTMLInputElement>("file");
 const useAs = $<HTMLSelectElement>("useas");
 const radioBox = $<HTMLInputElement>("radio");
 const langSel = $<HTMLSelectElement>("lang");
+const voiceSel = $<HTMLSelectElement>("voice");
 const sleepSel = $<HTMLSelectElement>("sleep");
 const startBtn = $<HTMLButtonElement>("start");
 const pauseBtn = $<HTMLButtonElement>("pause");
@@ -29,22 +30,28 @@ const talkBtn = $<HTMLButtonElement>("talk");
 const resetBtn = $<HTMLButtonElement>("reset");
 const enableBtn = $<HTMLButtonElement>("enable");
 const stateEl = $("state");
+const statusEl = $("status");
 const log = $("log");
 const diag = $("diag");
 
-// Diagnostics line, so a screenshot shows what the phone did.
-const BUILD = "2026-11-20c";
+// Diagnostics line, shown only with ?debug=1, so a screenshot shows what the phone did.
+const BUILD = "2026-11-20d";
+const debug = new URLSearchParams(location.search).get("debug") === "1";
 let speechStatus = "idle";
 let unlockStatus = "idle";
 let micStatus = "idle";
 let retries = 0;
 function renderDiag(): void {
+  if (!debug) return;
   const w = window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
   const available = w.SpeechRecognition != null || w.webkitSpeechRecognition != null;
   diag.textContent = `build ${BUILD} · unlock: ${unlockStatus} · speech: ${speechStatus} · mic: ${micStatus} · synth: speaking=${speechSynthesis.speaking} pending=${speechSynthesis.pending} voices=${speechSynthesis.getVoices().length} · retries: ${retries} · recognition: ${available ? "available" : "missing"}`;
 }
-renderDiag();
-setInterval(renderDiag, 1000);
+if (debug) {
+  diag.hidden = false;
+  renderDiag();
+  setInterval(renderDiag, 1000);
+}
 
 pauseBtn.disabled = true;
 
@@ -55,8 +62,66 @@ radioBox.addEventListener("change", () => localStorage.setItem(RADIO_KEY, radioB
 // D21: practice language, English by default, remembered per browser.
 const LANG_KEY = "radio-coach:lang";
 langSel.value = localStorage.getItem(LANG_KEY) === "fr" ? "fr" : "en";
-langSel.addEventListener("change", () => localStorage.setItem(LANG_KEY, langSel.value === "fr" ? "fr" : "en"));
 const practiceLang = (): PracticeLang => (langSel.value === "fr" ? "fr" : "en");
+
+// C11: voice choice, remembered per practice language.
+const voiceKey = (lang: PracticeLang): string => `radio-coach:voice:${lang}`;
+const QUALITY_VOICE = /premium|enhanced|natural|siri|google/i;
+
+function listedVoices(): SpeechSynthesisVoice[] {
+  const prefix = practiceLang();
+  return speechSynthesis
+    .getVoices()
+    .filter((v) => v.lang.toLowerCase().startsWith(prefix))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function fillVoices(): void {
+  const lang = practiceLang();
+  const list = listedVoices();
+  voiceSel.replaceChildren(new Option("Automatic", ""));
+  for (const v of list) voiceSel.add(new Option(`${v.name} (${v.lang})`, v.voiceURI));
+  const saved = localStorage.getItem(voiceKey(lang)) ?? "";
+  voiceSel.value = list.some((v) => v.voiceURI === saved) ? saved : "";
+}
+
+/** The chosen voice, or the Automatic pick; null means the browser default. */
+function chosenVoice(): SpeechSynthesisVoice | null {
+  const list = listedVoices();
+  if (voiceSel.value !== "") {
+    const v = list.find((x) => x.voiceURI === voiceSel.value);
+    if (v != null) return v;
+  }
+  const good = list.filter((v) => QUALITY_VOICE.test(v.name));
+  if (good.length === 0) return null;
+  const want = practiceLang() === "fr" ? "fr-fr" : "en-us";
+  return good.find((v) => v.lang.replace("_", "-").toLowerCase() === want) ?? good[0] ?? null;
+}
+
+/** Sets the voice only when the text is in the practice language; other languages keep lang only. */
+function applyVoice(u: SpeechSynthesisUtterance, text: string): void {
+  if (!pickSpeechLang(text).toLowerCase().startsWith(practiceLang())) return;
+  const v = chosenVoice();
+  if (v != null) u.voice = v;
+}
+
+fillVoices();
+speechSynthesis.addEventListener("voiceschanged", fillVoices);
+langSel.addEventListener("change", () => {
+  localStorage.setItem(LANG_KEY, langSel.value === "fr" ? "fr" : "en");
+  fillVoices();
+});
+voiceSel.addEventListener("change", () => {
+  localStorage.setItem(voiceKey(practiceLang()), voiceSel.value);
+  if (state !== "IDLE") return;
+  const fr = practiceLang() === "fr";
+  const sample = new SpeechSynthesisUtterance(fr ? "Voici ma voix." : "This is how I sound.");
+  sample.lang = fr ? "fr-FR" : "en-US";
+  const v = chosenVoice();
+  if (v != null) sample.voice = v;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(sample);
+});
 
 for (const p of SAMPLE_PACKS) packSel.add(new Option(p.title, p.id));
 packSel.add(new Option("My notes (paste or upload below)", "notes"));
@@ -105,6 +170,59 @@ function currentPack(announce = false): Pack | null {
   return { ...pack, id: `${questions ? "questions" : "notes"}-${(h >>> 0).toString(36)}${lang === "fr" ? "-fr" : ""}` };
 }
 
+let state: AppState = "IDLE";
+/** True after the sleep timer stopped the session; Pause stays disabled until the next Start. */
+let slept = false;
+
+// C10: one plain sentence about what is happening and what the learner can do.
+const QUIET_MS = 600;
+/** Utterances (coach lines and the unlock) that have started and not yet ended. */
+const speakingNow = new Set<SpeechSynthesisUtterance>();
+/** True once the coach has started speaking since the state last became DRILL. */
+let spokeSinceDrill = false;
+/** True when the coach has been silent for QUIET_MS; keeps the line steady between two content lines. */
+let quiet = true;
+let quietTimer: ReturnType<typeof setTimeout> | null = null;
+
+function updateStatus(): void {
+  let text: string | null = null;
+  if (state === "IDLE") text = "Press Start.";
+  else if (state === "PAUSED") text = slept ? "Sleep timer finished. Press Start to listen again." : "Paused.";
+  else if (state === "LISTEN") text = "Listening… keep talking, I am waiting until you finish.";
+  else if (speakingNow.size > 0) text = "Coach is speaking. You can interrupt by talking.";
+  else if (state === "DRILL" && !spokeSinceDrill) text = "Thinking…";
+  else if (quiet && (state === "PLAY" || state === "DRILL"))
+    text = 'Your turn: answer out loud, or hold "Hold to talk". Say "next" to move on.';
+  if (text != null) statusEl.textContent = text;
+}
+
+function restartQuiet(): void {
+  if (quietTimer != null) clearTimeout(quietTimer);
+  quietTimer = null;
+  quiet = false;
+  if (speakingNow.size > 0) return;
+  quietTimer = setTimeout(() => {
+    quietTimer = null;
+    quiet = true;
+    updateStatus();
+  }, QUIET_MS);
+}
+
+function speechStarted(u: SpeechSynthesisUtterance): void {
+  speakingNow.add(u);
+  spokeSinceDrill = true;
+  restartQuiet();
+  updateStatus();
+}
+
+function speechStopped(u: SpeechSynthesisUtterance): void {
+  speakingNow.delete(u);
+  restartQuiet();
+  updateStatus();
+}
+
+updateStatus();
+
 /** Speech volume; the sleep timer fades it out. */
 let volume = 1;
 
@@ -133,14 +251,17 @@ function say(text: string): Promise<void> {
       const mine = ++localAttempt;
       const u = new SpeechSynthesisUtterance(text);
       u.lang = pickSpeechLang(text); // D19: Chinese / French text gets its own voice
+      applyVoice(u, text); // C11
       u.volume = volume;
       u.onstart = () => {
+        speechStarted(u);
         if (attempt !== sayAttempt) return;
         clearWatchdog();
         speechStatus = "speaking";
         renderDiag();
       };
       u.onend = () => {
+        speechStopped(u);
         if (mine !== localAttempt) return; // superseded by a retry of this same say()
         if (attempt === sayAttempt) {
           clearWatchdog();
@@ -150,6 +271,7 @@ function say(text: string): Promise<void> {
         resolve();
       };
       u.onerror = (e) => {
+        speechStopped(u);
         if (mine !== localAttempt) return; // superseded by a retry of this same say()
         if (attempt === sayAttempt) {
           clearWatchdog();
@@ -200,10 +322,7 @@ fileIn.addEventListener("change", async () => {
 });
 
 let controller: SkeletonController | null = null;
-let state: AppState = "IDLE";
 let cancelSleep: () => void = () => undefined;
-/** True after the sleep timer stopped the session; Pause stays disabled until the next Start. */
-let slept = false;
 const bus = new EventTarget();
 
 type SRWindow = {
@@ -228,16 +347,20 @@ startBtn.addEventListener("click", async () => {
   // one may never finish on iOS and block the speech queue.
   const unlock = new SpeechSynthesisUtterance("OK.");
   unlock.lang = "en-US";
+  applyVoice(unlock, "OK."); // C11: same voice rule as say()
   unlock.volume = 1;
   unlock.onstart = () => {
+    speechStarted(unlock);
     unlockStatus = "speaking";
     renderDiag();
   };
   unlock.onend = () => {
+    speechStopped(unlock);
     unlockStatus = "ended";
     renderDiag();
   };
   unlock.onerror = (e) => {
+    speechStopped(unlock);
     unlockStatus = `error: ${e.error}`;
     renderDiag();
   };
@@ -251,8 +374,6 @@ startBtn.addEventListener("click", async () => {
   const SR = w.SpeechRecognition ?? w.webkitSpeechRecognition;
   const storage = prefixed(`radio-coach:${pack.id}`);
   const lang = practiceLang(); // D21: read once per start; changing the select applies at the next Start
-  // Test switch: ?nomic=1 skips the real microphone and feeds a silent stream from the same AudioContext.
-  const noMic = new URLSearchParams(location.search).get("nomic") === "1";
   // DD-T36/T37: the recap reads the handler's current note (so "new session" recaps include what was just
   // added). It is read lazily, when the recap is about to play, so the handler may be created after the source.
   const content: CoachContentSource = new CoachContentSource(pack, () => drill.recapNote(), () => radioBox.checked);
@@ -265,11 +386,6 @@ startBtn.addEventListener("click", async () => {
     getUserMedia: async (c) => {
       micStatus = "asking";
       renderDiag();
-      if (noMic) {
-        micStatus = "off (test)";
-        renderDiag();
-        return ctx.createMediaStreamDestination().stream;
-      }
       try {
         const stream = await navigator.mediaDevices.getUserMedia(c);
         micStatus = "live";
@@ -294,10 +410,13 @@ startBtn.addEventListener("click", async () => {
     sessionReview: true,
     radio: () => radioBox.checked,
     onStateChange: (s) => {
+      if (s === "DRILL" && state !== "DRILL") spokeSinceDrill = false;
       state = s;
       stateEl.textContent = s;
       pauseBtn.textContent = s === "PAUSED" ? "Resume" : "Pause";
       pauseBtn.disabled = slept || !(s === "PLAY" || s === "PAUSED");
+      restartQuiet();
+      updateStatus();
     },
     onTranscript: line,
   });
@@ -310,6 +429,7 @@ startBtn.addEventListener("click", async () => {
       slept = true;
       self.sleep();
       pauseBtn.disabled = true; // not resumable: press Start again
+      updateStatus();
       line("coach", "Sleep timer finished. Press Start to listen again.");
     },
   });

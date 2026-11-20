@@ -4,6 +4,9 @@ import type { Pack, Segment } from "./packs.js";
 
 export interface CoachSnapshot { segmentIndex: number }
 
+/** C8: time the learner gets to start answering an interview question (Radio off). */
+export const INTERVIEW_ANSWER_PAUSE_MS = 20000;
+
 export class CoachContentSource implements ContentSource {
   /** Index of the next segment to hand out. */
   private index = 0;
@@ -39,6 +42,9 @@ export class CoachContentSource implements ContentSource {
     const seg = this.pack.segments[this.index];
     if (seg == null) return null;
     this.index++;
+    if (this.pack.mode === "interview" && this.isRadio?.() !== true) {
+      return { text: seg.text, pauseMs: INTERVIEW_ANSWER_PAUSE_MS };
+    }
     return { text: seg.text };
   }
 
