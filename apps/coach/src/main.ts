@@ -126,9 +126,29 @@ voiceSel.addEventListener("change", () => {
 
 for (const p of SAMPLE_PACKS) packSel.add(new Option(p.title, p.id));
 packSel.add(new Option("My notes (paste or upload below)", "notes"));
-packSel.addEventListener("change", () => {
+
+/** Shows the notes box and upload area only for the "My notes" option. */
+function syncPackInputs(): void {
   notes.hidden = packSel.value !== "notes";
   upload.hidden = notes.hidden;
+}
+
+// Pack choice, remembered per browser. A valid ?pack=<id> wins over the stored value and is stored too.
+const PACK_KEY = "radio-coach:pack";
+const isPackOption = (v: string | null): v is string => v != null && Array.from(packSel.options).some((o) => o.value === v);
+const queryPack = new URLSearchParams(location.search).get("pack");
+const storedPack = localStorage.getItem(PACK_KEY);
+if (isPackOption(queryPack)) {
+  packSel.value = queryPack;
+  localStorage.setItem(PACK_KEY, queryPack);
+  syncPackInputs();
+} else if (isPackOption(storedPack)) {
+  packSel.value = storedPack;
+  syncPackInputs();
+}
+packSel.addEventListener("change", () => {
+  syncPackInputs();
+  localStorage.setItem(PACK_KEY, packSel.value);
 });
 
 /** localStorage namespaced per pack, so each pack resumes on its own. */
