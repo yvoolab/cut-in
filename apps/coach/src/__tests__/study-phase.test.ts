@@ -1,6 +1,6 @@
 /** C12: study first, then test (interview packs). */
 import { describe, it, expect } from "vitest";
-import { CoachContentSource, INTERVIEW_ANSWER_PAUSE_MS } from "../content.js";
+import { CoachContentSource, INTERVIEW_ANSWER_PAUSE_MS, READY_WAIT_MS } from "../content.js";
 import { SAMPLE_PACKS, type Pack } from "../packs.js";
 import type { TextChunk } from "../../../../skeleton/src/index.js";
 
@@ -16,9 +16,27 @@ async function drain(src: CoachContentSource): Promise<TextChunk[]> {
   return out;
 }
 
+/** The study loop never ends by itself, so take a fixed number of chunks. */
+async function take(src: CoachContentSource, count: number): Promise<TextChunk[]> {
+  const out: TextChunk[] = [];
+  for (let i = 0; i < count; i++) {
+    const c = await src.next();
+    if (c == null) break;
+    out.push(c);
+  }
+  return out;
+}
+
 const INTRO = 'I have 2 questions. First I will read each question and its answer. Say "test me" or tap "Skip to test" when you want to start the test.';
-const READY = 'That was all 2 questions. Say "ready" or tap "Start test" when you want to begin.';
+const READY = 'That was all 2 questions. Say "ready" or tap "Start test" when you want to be tested. Otherwise I will read them again.';
 const T = INTERVIEW_ANSWER_PAUSE_MS;
+const READING = [
+  { text: "Question 1. Q one?", pauseMs: 600 },
+  { text: "Answer. A one.", pauseMs: 1200 },
+  { text: "Question 2. Q two?", pauseMs: 600 },
+  { text: "Answer. A two.", pauseMs: 1200 },
+];
+const READY_CHUNK = { text: READY, pauseMs: 20000 };
 
 describe("built-in pack", () => {
   it("has an answer for each of the 14 questions", () => {
@@ -29,16 +47,13 @@ describe("built-in pack", () => {
 });
 
 describe("chunk order", () => {
-  it("with answers, Radio off: intro, study, ready prompt, test", async () => {
-    expect(await drain(new CoachContentSource(pack))).toEqual([
+  it("with answers, Radio off: intro, study, ready prompt, then study again without intro, never the test", async () => {
+    expect(READY_WAIT_MS).toBe(20000);
+    expect(await take(new CoachContentSource(pack), 16)).toEqual([
       { text: INTRO },
-      { text: "Question 1. Q one?", pauseMs: 600 },
-      { text: "Answer. A one.", pauseMs: 1200 },
-      { text: "Question 2. Q two?", pauseMs: 600 },
-      { text: "Answer. A two.", pauseMs: 1200 },
-      { text: READY, pauseMs: 60000 },
-      { text: "Question 1. Q one?", pauseMs: T },
-      { text: "Question 2. Q two?", pauseMs: T },
+      ...READING, READY_CHUNK,
+      ...READING, READY_CHUNK,
+      ...READING, READY_CHUNK,
     ]);
   });
 
@@ -76,7 +91,7 @@ describe("chunk order", () => {
 });
 
 describe("phase and currentSegment", () => {
-  it("study, ready, test", async () => {
+  it("study, ready, study again, test only after skipToTest", async () => {
     const src = new CoachContentSource(pack);
     expect(src.phase).toBe("study");
     await src.next(); // intro
@@ -91,7 +106,14 @@ describe("phase and currentSegment", () => {
     await src.next(); // ready prompt
     expect(src.phase).toBe("ready");
     expect(src.currentSegment()).toBeNull();
-    await src.next(); // test question 1
+    expect(await src.next()).toEqual({ text: "Question 1. Q one?", pauseMs: 600 }); // reading restarts
+    expect(src.phase).toBe("study");
+    expect(src.currentSegment()).toBe(pack.segments[0]);
+    await take(src, 3);
+    expect(await src.next()).toEqual(READY_CHUNK);
+    expect(src.phase).toBe("ready");
+    expect(src.skipToTest()).toBe(true);
+    expect(await src.next()).toEqual({ text: "Question 1. Q one?", pauseMs: T });
     expect(src.phase).toBe("test");
     expect(src.currentSegment()).toBe(pack.segments[0]);
     await src.next();
@@ -123,6 +145,16 @@ describe("skipToTest", () => {
     expect(await src.next()).toEqual({ text: "Question 1. Q one?", pauseMs: T });
   });
 
+  it("from the second reading", async () => {
+    const src = new CoachContentSource(pack);
+    await take(src, 8); // intro, reading, ready, Q1, A1
+    expect(src.phase).toBe("study");
+    expect(src.skipToTest()).toBe(true);
+    expect(await src.next()).toEqual({ text: "Question 1. Q one?", pauseMs: T });
+    expect(await src.next()).toEqual({ text: "Question 2. Q two?", pauseMs: T });
+    expect(await src.next()).toBeNull();
+  });
+
   it("returns false in the test phase, in Radio and without answers", async () => {
     const src = new CoachContentSource(pack);
     expect(src.skipToTest()).toBe(true);
@@ -145,7 +177,7 @@ describe("snapshot and seek", () => {
     expect(await b.next()).toEqual({ text: "Question 2. Q two?", pauseMs: 600 });
   });
 
-  it("round trip in the ready phase", async () => {
+  it("round trip in the ready phase, and the loop continues after it", async () => {
     const a = new CoachContentSource(pack);
     for (let i = 0; i < 6; i++) await a.next();
     const snap = a.snapshot();
@@ -153,7 +185,21 @@ describe("snapshot and seek", () => {
     const b = new CoachContentSource(pack);
     await b.seek(snap);
     expect(b.phase).toBe("ready");
-    expect(await b.next()).toEqual({ text: READY, pauseMs: 60000 });
+    expect(await b.next()).toEqual(READY_CHUNK);
+    expect(await b.next()).toEqual({ text: "Question 1. Q one?", pauseMs: 600 });
+    expect(b.phase).toBe("study");
+  });
+
+  it("round trip in the second reading", async () => {
+    const a = new CoachContentSource(pack);
+    await take(a, 9); // intro, reading, ready, Q1, A1, Q2
+    const snap = a.snapshot();
+    expect(snap).toEqual({ segmentIndex: 2, phase: "study" });
+    const b = new CoachContentSource(pack);
+    await b.seek(snap);
+    expect(await b.next()).toEqual({ text: "Question 2. Q two?", pauseMs: 600 });
+    expect(await b.next()).toEqual({ text: "Answer. A two.", pauseMs: 1200 });
+    expect(await b.next()).toEqual(READY_CHUNK);
   });
 
   it("round trip in the test phase", async () => {

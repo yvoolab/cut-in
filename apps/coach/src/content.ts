@@ -10,8 +10,8 @@ export interface CoachSnapshot { segmentIndex: number; phase?: CoachPhase }
 
 /** C8: time the learner gets to start answering an interview question (Radio off). */
 export const INTERVIEW_ANSWER_PAUSE_MS = 20000;
-/** C12: how long the "ready" prompt waits before the test starts by itself. */
-export const READY_WAIT_MS = 60000;
+/** C12: how long the "ready" prompt waits before the reading starts again (the test never starts by itself). */
+export const READY_WAIT_MS = 20000;
 
 interface Entry {
   chunk: TextChunk;
@@ -111,7 +111,10 @@ export class CoachContentSource implements ContentSource {
       if (s.answer) out.push({ chunk: { text: `Answer. ${s.answer}`, pauseMs: 1200 }, seg: i, start: false, phase: "study" });
     });
     out.push({
-      chunk: { text: `That was all ${n} questions. Say "ready" or tap "Start test" when you want to begin.`, pauseMs: READY_WAIT_MS },
+      chunk: {
+        text: `That was all ${n} questions. Say "ready" or tap "Start test" when you want to be tested. Otherwise I will read them again.`,
+        pauseMs: READY_WAIT_MS,
+      },
       seg: null, start: false, phase: "ready",
     });
     return [...out, ...testEntries()];
@@ -135,6 +138,11 @@ export class CoachContentSource implements ContentSource {
       this.pos = at < 0 ? plan.length : at;
     }
     this.lastKind = kind;
+    if (kind === "study" && this.phaseState === "ready" && plan[this.pos]?.phase === "test") {
+      // C12: the ready prompt went unanswered: read the material again from question 1 (no intro).
+      const again = plan.findIndex((e) => e.phase === "study" && e.start);
+      if (again >= 0) this.pos = again;
+    }
     const e = plan[this.pos];
     if (e == null) return null;
     this.pos++;
@@ -191,6 +199,7 @@ export class CoachContentSource implements ContentSource {
 
   /**
    * C12: while studying or waiting for "ready", jump so that the next chunk is test question 1.
+   * This is the only way into the test phase.
    * Returns false (and does nothing) in the test phase, in Radio, for revise packs and for packs without answers.
    */
   skipToTest(): boolean {
