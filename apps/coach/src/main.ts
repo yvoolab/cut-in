@@ -141,6 +141,9 @@ startBtn.addEventListener("click", async () => {
   controller?.dispose();
   cancelSleep();
   speechSynthesis.cancel();
+  // iOS Safari only lets speech begin inside a tap. Start awaits the microphone prompt before the first
+  // line is spoken, so unlock speech here while still inside the click.
+  speechSynthesis.speak(new SpeechSynthesisUtterance(""));
   volume = 1;
   pauseBtn.disabled = false;
   const ctx = new AudioContext();
