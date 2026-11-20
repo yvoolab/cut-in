@@ -27,6 +27,8 @@
   #upload label { display: block; margin-bottom: 6px; }
   button { padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
   #start { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #enable { width: 100%; background: var(--accent); border-color: var(--accent); color: #fff; }
+  #enable[hidden] { display: none; }
   #talk { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   #talk.held { background: var(--accent); border-color: var(--accent); color: #fff; }
   button:disabled { opacity: .45; cursor: default; }
@@ -77,6 +79,7 @@
     <button id="talk" title="Hold while you speak">Hold to talk</button>
     <button id="reset">Reset progress</button>
   </div>
+  <button id="enable" hidden>No sound yet. Tap here to enable sound.</button>
   <p>State: <span id="state" class="state">IDLE</span></p>
   <p class="hint">Start: begin, and allow the microphone. Pause: pause or resume while the coach is reading. Hold to talk: keep it pressed while you speak and release when you are done (use it when the coach does not hear you). Reset progress: forget where you were in this pack. Say "repeat" to hear a part again. In Radio mode the material loops until you stop it or the timer ends.</p>
   <div id="log" aria-live="polite"></div>

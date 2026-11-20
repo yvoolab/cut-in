@@ -27,19 +27,24 @@ const startBtn = $<HTMLButtonElement>("start");
 const pauseBtn = $<HTMLButtonElement>("pause");
 const talkBtn = $<HTMLButtonElement>("talk");
 const resetBtn = $<HTMLButtonElement>("reset");
+const enableBtn = $<HTMLButtonElement>("enable");
 const stateEl = $("state");
 const log = $("log");
 const diag = $("diag");
 
 // Diagnostics line, so a screenshot shows what the phone did.
-const BUILD = "2026-11-20b";
+const BUILD = "2026-11-20c";
 let speechStatus = "idle";
+let unlockStatus = "idle";
+let micStatus = "idle";
+let retries = 0;
 function renderDiag(): void {
   const w = window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
   const available = w.SpeechRecognition != null || w.webkitSpeechRecognition != null;
-  diag.textContent = `build ${BUILD} · speech: ${speechStatus} · recognition: ${available ? "available" : "missing"}`;
+  diag.textContent = `build ${BUILD} · unlock: ${unlockStatus} · speech: ${speechStatus} · mic: ${micStatus} · synth: speaking=${speechSynthesis.speaking} pending=${speechSynthesis.pending} voices=${speechSynthesis.getVoices().length} · retries: ${retries} · recognition: ${available ? "available" : "missing"}`;
 }
 renderDiag();
+setInterval(renderDiag, 1000);
 
 pauseBtn.disabled = true;
 
@@ -103,30 +108,77 @@ function currentPack(announce = false): Pack | null {
 /** Speech volume; the sleep timer fades it out. */
 let volume = 1;
 
+/** Watchdog: if speech has not started this long after speak(), offer a tap-to-enable button. */
+const WATCHDOG_MS = 4000;
+let watchdog: ReturnType<typeof setTimeout> | null = null;
+/** Counts utterances across all say() calls; only the latest one may touch shared UI state. */
+let sayAttempt = 0;
+/** Speaks the current say() text again with a new utterance (used by the enable button). */
+let retrySpeak: (() => void) | null = null;
+
+function clearWatchdog(): void {
+  if (watchdog != null) clearTimeout(watchdog);
+  watchdog = null;
+  enableBtn.hidden = true;
+}
+
 function say(text: string): Promise<void> {
+  clearWatchdog();
+  retrySpeak = null;
   return new Promise((resolve) => {
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = pickSpeechLang(text); // D19: Chinese / French text gets its own voice
-    u.volume = volume;
-    u.onstart = () => {
-      speechStatus = "speaking";
+    // Counts utterances of this say() call only; a retry (the #enable tap) supersedes the earlier one.
+    let localAttempt = 0;
+    const run = (): void => {
+      const attempt = ++sayAttempt;
+      const mine = ++localAttempt;
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = pickSpeechLang(text); // D19: Chinese / French text gets its own voice
+      u.volume = volume;
+      u.onstart = () => {
+        if (attempt !== sayAttempt) return;
+        clearWatchdog();
+        speechStatus = "speaking";
+        renderDiag();
+      };
+      u.onend = () => {
+        if (mine !== localAttempt) return; // superseded by a retry of this same say()
+        if (attempt === sayAttempt) {
+          clearWatchdog();
+          speechStatus = "ended";
+          renderDiag();
+        }
+        resolve();
+      };
+      u.onerror = (e) => {
+        if (mine !== localAttempt) return; // superseded by a retry of this same say()
+        if (attempt === sayAttempt) {
+          clearWatchdog();
+          speechStatus = `error: ${e.error}`;
+          renderDiag();
+        }
+        resolve(); // "interrupted" on barge-in
+      };
+      speechStatus = "queued";
       renderDiag();
+      if (watchdog != null) clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        watchdog = null;
+        if (attempt === sayAttempt) enableBtn.hidden = false;
+      }, WATCHDOG_MS);
+      speechSynthesis.speak(u);
     };
-    u.onend = () => {
-      speechStatus = "ended";
-      renderDiag();
-      resolve();
-    };
-    u.onerror = (e) => {
-      speechStatus = `error: ${e.error}`;
-      renderDiag();
-      resolve(); // "interrupted" on barge-in
-    };
-    speechStatus = "queued";
-    renderDiag();
-    speechSynthesis.speak(u);
+    retrySpeak = run;
+    run();
   });
 }
+
+enableBtn.addEventListener("click", () => {
+  enableBtn.hidden = true;
+  retries++;
+  speechSynthesis.cancel();
+  retrySpeak?.();
+  renderDiag();
+});
 
 function line(who: "you" | "coach", text: string): void {
   const p = document.createElement("p");
@@ -169,10 +221,29 @@ startBtn.addEventListener("click", async () => {
   }
   controller?.dispose();
   cancelSleep();
+  clearWatchdog();
   speechSynthesis.cancel();
   // iOS Safari only lets speech begin inside a tap. Start awaits the microphone prompt before the first
-  // line is spoken, so unlock speech here while still inside the click.
-  speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+  // line is spoken, so unlock speech here while still inside the click. Use a real utterance: an empty
+  // one may never finish on iOS and block the speech queue.
+  const unlock = new SpeechSynthesisUtterance("OK.");
+  unlock.lang = "en-US";
+  unlock.volume = 1;
+  unlock.onstart = () => {
+    unlockStatus = "speaking";
+    renderDiag();
+  };
+  unlock.onend = () => {
+    unlockStatus = "ended";
+    renderDiag();
+  };
+  unlock.onerror = (e) => {
+    unlockStatus = `error: ${e.error}`;
+    renderDiag();
+  };
+  unlockStatus = "queued";
+  renderDiag();
+  speechSynthesis.speak(unlock);
   volume = 1;
   slept = false;
   const ctx = new AudioContext();
@@ -180,6 +251,8 @@ startBtn.addEventListener("click", async () => {
   const SR = w.SpeechRecognition ?? w.webkitSpeechRecognition;
   const storage = prefixed(`radio-coach:${pack.id}`);
   const lang = practiceLang(); // D21: read once per start; changing the select applies at the next Start
+  // Test switch: ?nomic=1 skips the real microphone and feeds a silent stream from the same AudioContext.
+  const noMic = new URLSearchParams(location.search).get("nomic") === "1";
   // DD-T36/T37: the recap reads the handler's current note (so "new session" recaps include what was just
   // added). It is read lazily, when the recap is about to play, so the handler may be created after the source.
   const content: CoachContentSource = new CoachContentSource(pack, () => drill.recapNote(), () => radioBox.checked);
@@ -189,11 +262,32 @@ startBtn.addEventListener("click", async () => {
     audioContext: ctx as unknown as IAudioContext,
     audioDestination: ctx.destination,
     vadAudioContext: ctx as unknown as IVADAudioContext,
-    getUserMedia: (c) => navigator.mediaDevices.getUserMedia(c),
+    getUserMedia: async (c) => {
+      micStatus = "asking";
+      renderDiag();
+      if (noMic) {
+        micStatus = "off (test)";
+        renderDiag();
+        return ctx.createMediaStreamDestination().stream;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia(c);
+        micStatus = "live";
+        renderDiag();
+        return stream;
+      } catch (err) {
+        micStatus = `error: ${err instanceof Error ? err.name : String(err)}`;
+        renderDiag();
+        throw err;
+      }
+    },
     speechRecognitionFactory: SR != null ? () => new SR() : null,
     lang: lang === "fr" ? "fr-FR" : "en-US",
     speak: say,
-    cancelSpeech: () => speechSynthesis.cancel(),
+    cancelSpeech: () => {
+      clearWatchdog();
+      speechSynthesis.cancel();
+    },
     sessionStorage: storage,
     reviewStorage: storage,
     eventBus: bus,
