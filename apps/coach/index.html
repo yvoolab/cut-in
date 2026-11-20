@@ -27,7 +27,9 @@
   #upload label { display: block; margin-bottom: 6px; }
   button { padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
   #start { background: var(--accent); border-color: var(--accent); color: #fff; }
-  #talk { touch-action: none; }
+  #talk { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #talk.held { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
   .state { font-weight: 600; letter-spacing: .08em; color: var(--accent); }
   #log p { margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); }
   #log p.you { border-left: 3px solid var(--muted); }
@@ -71,13 +73,14 @@
   </div>
   <div class="row">
     <button id="start">Start</button>
-    <button id="pause">Pause</button>
+    <button id="pause" disabled>Pause</button>
     <button id="talk" title="Hold while you speak">Hold to talk</button>
     <button id="reset">Reset progress</button>
   </div>
   <p>State: <span id="state" class="state">IDLE</span></p>
-  <p class="hint">Say "repeat" to hear a part again. In interview mode, answer the question out loud. In Radio mode the material loops until you stop it or the timer ends; you can still speak to the coach any time.</p>
+  <p class="hint">Start: begin, and allow the microphone. Pause: pause or resume while the coach is reading. Hold to talk: keep it pressed while you speak and release when you are done (use it when the coach does not hear you). Reset progress: forget where you were in this pack. Say "repeat" to hear a part again. In Radio mode the material loops until you stop it or the timer ends.</p>
   <div id="log" aria-live="polite"></div>
+  <p id="diag" class="hint"></p>
 </main>
 <script type="module" src="/dist/apps/coach/src/main.js"></script>
 </body>

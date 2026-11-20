@@ -29,6 +29,19 @@ const talkBtn = $<HTMLButtonElement>("talk");
 const resetBtn = $<HTMLButtonElement>("reset");
 const stateEl = $("state");
 const log = $("log");
+const diag = $("diag");
+
+// Diagnostics line, so a screenshot shows what the phone did.
+const BUILD = "2026-11-20b";
+let speechStatus = "idle";
+function renderDiag(): void {
+  const w = window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
+  const available = w.SpeechRecognition != null || w.webkitSpeechRecognition != null;
+  diag.textContent = `build ${BUILD} · speech: ${speechStatus} · recognition: ${available ? "available" : "missing"}`;
+}
+renderDiag();
+
+pauseBtn.disabled = true;
 
 const RADIO_KEY = "radio-coach:radio";
 radioBox.checked = localStorage.getItem(RADIO_KEY) === "1";
@@ -95,8 +108,22 @@ function say(text: string): Promise<void> {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = pickSpeechLang(text); // D19: Chinese / French text gets its own voice
     u.volume = volume;
-    u.onend = () => resolve();
-    u.onerror = () => resolve(); // "interrupted" on barge-in
+    u.onstart = () => {
+      speechStatus = "speaking";
+      renderDiag();
+    };
+    u.onend = () => {
+      speechStatus = "ended";
+      renderDiag();
+      resolve();
+    };
+    u.onerror = (e) => {
+      speechStatus = `error: ${e.error}`;
+      renderDiag();
+      resolve(); // "interrupted" on barge-in
+    };
+    speechStatus = "queued";
+    renderDiag();
     speechSynthesis.speak(u);
   });
 }
@@ -123,6 +150,8 @@ fileIn.addEventListener("change", async () => {
 let controller: SkeletonController | null = null;
 let state: AppState = "IDLE";
 let cancelSleep: () => void = () => undefined;
+/** True after the sleep timer stopped the session; Pause stays disabled until the next Start. */
+let slept = false;
 const bus = new EventTarget();
 
 type SRWindow = {
@@ -145,7 +174,7 @@ startBtn.addEventListener("click", async () => {
   // line is spoken, so unlock speech here while still inside the click.
   speechSynthesis.speak(new SpeechSynthesisUtterance(""));
   volume = 1;
-  pauseBtn.disabled = false;
+  slept = false;
   const ctx = new AudioContext();
   const w = window as unknown as SRWindow;
   const SR = w.SpeechRecognition ?? w.webkitSpeechRecognition;
@@ -174,6 +203,7 @@ startBtn.addEventListener("click", async () => {
       state = s;
       stateEl.textContent = s;
       pauseBtn.textContent = s === "PAUSED" ? "Resume" : "Pause";
+      pauseBtn.disabled = slept || !(s === "PLAY" || s === "PAUSED");
     },
     onTranscript: line,
   });
@@ -183,6 +213,7 @@ startBtn.addEventListener("click", async () => {
       volume = v;
     },
     stop: () => {
+      slept = true;
       self.sleep();
       pauseBtn.disabled = true; // not resumable: press Start again
       line("coach", "Sleep timer finished. Press Start to listen again.");
@@ -204,8 +235,21 @@ pauseBtn.addEventListener("click", () => {
 });
 
 // Push-to-talk: fires the same events as the VAD, for noisy rooms or no headphones.
-talkBtn.addEventListener("pointerdown", () => bus.dispatchEvent(new CustomEvent("speechstart")));
-talkBtn.addEventListener("pointerup", () => bus.dispatchEvent(new CustomEvent("speechend")));
+talkBtn.addEventListener("pointerdown", (e) => {
+  talkBtn.setPointerCapture(e.pointerId);
+  talkBtn.classList.add("held");
+  talkBtn.textContent = "Listening… release when done";
+  bus.dispatchEvent(new CustomEvent("speechstart"));
+});
+const releaseTalk = () => {
+  if (!talkBtn.classList.contains("held")) return;
+  talkBtn.classList.remove("held");
+  talkBtn.textContent = "Hold to talk";
+  bus.dispatchEvent(new CustomEvent("speechend"));
+};
+talkBtn.addEventListener("pointerup", releaseTalk);
+talkBtn.addEventListener("pointercancel", releaseTalk);
+talkBtn.addEventListener("contextmenu", (e) => e.preventDefault()); // long press on phones
 
 resetBtn.addEventListener("click", () => {
   const pack = currentPack();
