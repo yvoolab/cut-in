@@ -23,6 +23,8 @@ const useAs = $<HTMLSelectElement>("useas");
 const radioBox = $<HTMLInputElement>("radio");
 const langSel = $<HTMLSelectElement>("lang");
 const voiceSel = $<HTMLSelectElement>("voice");
+const repeatsRow = $("repeatsRow");
+const repeatsSelect = $<HTMLSelectElement>("repeats");
 const sleepSel = $<HTMLSelectElement>("sleep");
 const startBtn = $<HTMLButtonElement>("start");
 const pauseBtn = $<HTMLButtonElement>("pause");
@@ -64,6 +66,24 @@ radioBox.addEventListener("change", () => localStorage.setItem(RADIO_KEY, radioB
 const LANG_KEY = "radio-coach:lang";
 langSel.value = localStorage.getItem(LANG_KEY) === "fr" ? "fr" : "en";
 const practiceLang = (): PracticeLang => (langSel.value === "fr" ? "fr" : "en");
+
+// C14: readings per question in the study phase, remembered per browser.
+const REPEATS_KEY = "radio-coach:repeats";
+try {
+  const storedRepeats = localStorage.getItem(REPEATS_KEY);
+  if (storedRepeats != null && Array.from(repeatsSelect.options).some((o) => o.value === storedRepeats)) {
+    repeatsSelect.value = storedRepeats;
+  }
+} catch {
+  // storage unavailable: keep the default
+}
+repeatsSelect.addEventListener("change", () => {
+  try {
+    localStorage.setItem(REPEATS_KEY, repeatsSelect.value);
+  } catch {
+    // storage unavailable: the choice still applies to this page
+  }
+});
 
 // C11: voice choice, remembered per practice language.
 const voiceKey = (lang: PracticeLang): string => `radio-coach:voice:${lang}`;
@@ -149,6 +169,7 @@ if (isPackOption(queryPack)) {
 packSel.addEventListener("change", () => {
   syncPackInputs();
   localStorage.setItem(PACK_KEY, packSel.value);
+  syncRepeatsRow();
 });
 
 /** localStorage namespaced per pack, so each pack resumes on its own. */
@@ -190,6 +211,16 @@ function currentPack(announce = false): Pack | null {
   if (pack.segments.length === 0) return null;
   return { ...pack, id: `${questions ? "questions" : "notes"}-${(h >>> 0).toString(36)}${lang === "fr" ? "-fr" : ""}` };
 }
+
+/** C14: the readings-per-question setting shows only for an interview pack with at least one answer. */
+function syncRepeatsRow(): void {
+  const p = currentPack();
+  repeatsRow.hidden = !(p != null && p.mode === "interview" && p.segments.some((s) => s.answer != null && s.answer.length > 0));
+}
+syncRepeatsRow();
+// Notes and uploads are parsed on demand, so re-check when the way they are used changes or a file is loaded.
+useAs.addEventListener("change", syncRepeatsRow);
+notes.addEventListener("input", syncRepeatsRow);
 
 let state: AppState = "IDLE";
 /** True after the sleep timer stopped the session; Pause stays disabled until the next Start. */
@@ -358,6 +389,7 @@ fileIn.addEventListener("change", async () => {
   const r = await loadNotesFile(f);
   if (r.ok) {
     notes.value = r.text;
+    syncRepeatsRow();
     if (r.note != null) line("coach", r.note);
   } else line("coach", r.error);
   fileIn.value = "";
@@ -418,7 +450,13 @@ startBtn.addEventListener("click", async () => {
   const lang = practiceLang(); // D21: read once per start; changing the select applies at the next Start
   // DD-T36/T37: the recap reads the handler's current note (so "new session" recaps include what was just
   // added). It is read lazily, when the recap is about to play, so the handler may be created after the source.
-  const content: CoachContentSource = new CoachContentSource(pack, () => drill.recapNote(), () => radioBox.checked);
+  // C14: the readings-per-question getter is read on every chunk, so the select applies without a restart.
+  const content: CoachContentSource = new CoachContentSource(
+    pack,
+    () => drill.recapNote(),
+    () => radioBox.checked,
+    () => Number(repeatsSelect.value),
+  );
   const drill: CoachDrillHandler = new CoachDrillHandler(content, undefined, storage, lang);
   source = content;
   const self = createSkeleton({

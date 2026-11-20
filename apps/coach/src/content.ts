@@ -1,4 +1,4 @@
-/** Pack → skeleton ContentSource (C3, C12, C13): a pack becomes a list of text chunks ("plan"), read in order. In the study phase each question and its answer are read STUDY_REPEATS times in a row (C13). */
+/** Pack → skeleton ContentSource (C3, C12, C13, C14): a pack becomes a list of text chunks ("plan"), read in order. In the study phase each question and its answer are read `repeats()` times in a row (default STUDY_REPEATS, C13/C14). */
 import type { ContentSource, TextChunk } from "../../../skeleton/src/index.js";
 import type { Pack, Segment } from "./packs.js";
 
@@ -12,7 +12,7 @@ export interface CoachSnapshot { segmentIndex: number; phase?: CoachPhase }
 export const INTERVIEW_ANSWER_PAUSE_MS = 20000;
 /** C12: how long the "ready" prompt waits before the reading starts again (the test never starts by itself). */
 export const READY_WAIT_MS = 20000;
-/** C13: how many times in a row the study phase reads each question with its answer. */
+/** C13: how many times in a row the study phase reads each question with its answer (C14: the default). */
 export const STUDY_REPEATS = 3;
 
 interface Entry {
@@ -42,17 +42,24 @@ export class CoachContentSource implements ContentSource {
   /** Phase of an interview pack with answers, Radio off. Other kinds report "test". */
   private phaseState: CoachPhase = "study";
   private lastKind: Kind | null = null;
+  /** C14: repeat count of the study plan `pos` refers to (null when the last plan was not a study plan). */
+  private lastRepeats: number | null = null;
+  /** C14: length of the plan `pos` refers to. */
+  private lastPlanLength = 0;
 
   /**
    * @param recap   optional getter for a spoken recap of the last session (null/"" = none). It is read
    *                when the recap is about to be handed out, not here, so the app can build the content
    *                source before the object the getter reads from.
    * @param isRadio optional; in Radio mode a loop (`seek(null)`) does not replay the recap.
+   * @param repeats optional getter (C14) for how many times the study phase reads each question; read on
+   *                every `next()`, so changing it applies without a restart.
    */
   constructor(
     readonly pack: Pack,
     private readonly recap?: () => string | null,
     private readonly isRadio?: () => boolean,
+    private readonly repeats?: () => number,
   ) {
     this.recapPending = recap != null;
   }
@@ -72,7 +79,14 @@ export class CoachContentSource implements ContentSource {
     return this.hasAnswers() ? "study" : "test";
   }
 
-  private plan(kind: Kind): Entry[] {
+  /** C14: readings per question: an integer in 1..10, STUDY_REPEATS when the getter is absent or not a finite number. */
+  private repeatCount(): number {
+    const v = this.repeats?.();
+    if (typeof v !== "number" || !Number.isFinite(v)) return STUDY_REPEATS;
+    return Math.min(10, Math.max(1, Math.trunc(v)));
+  }
+
+  private plan(kind: Kind, repeats: number = this.repeatCount()): Entry[] {
     const segs = this.pack.segments;
     const n = segs.length;
     if (n === 0) return [];
@@ -102,15 +116,16 @@ export class CoachContentSource implements ContentSource {
         ...testEntries(),
       ];
     }
+    const r = repeats;
     const out: Entry[] = [{
       chunk: {
-        text: `I have ${n} questions. I will read each question and its answer three times, then move on to the next one. Say "test me" or tap "Skip to test" when you want to start the test.`,
+        text: `I have ${n} questions. I will read each question and its answer ${r === 1 ? "once" : r + " times"}, then move on to the next one. Say "test me" or tap "Skip to test" when you want to start the test.`,
       },
       seg: null, start: false, phase: "study",
     }];
     segs.forEach((s, i) => {
-      for (let r = 0; r < STUDY_REPEATS; r++) {
-        out.push({ chunk: { text: q(i), pauseMs: 600 }, seg: i, start: r === 0, phase: "study" });
+      for (let k = 0; k < r; k++) {
+        out.push({ chunk: { text: q(i), pauseMs: 600 }, seg: i, start: k === 0, phase: "study" });
         if (s.answer) out.push({ chunk: { text: `Answer. ${s.answer}`, pauseMs: 1200 }, seg: i, start: false, phase: "study" });
       }
     });
@@ -135,13 +150,28 @@ export class CoachContentSource implements ContentSource {
     }
     this.recapSegment = null;
     const kind = this.kind();
-    const plan = this.plan(kind);
+    const repeats = this.repeatCount();
+    const plan = this.plan(kind, repeats);
     if (this.lastKind != null && this.lastKind !== kind) {
       // Radio was switched on or off mid-session: continue at the next question of the new plan.
       const at = plan.findIndex((e) => e.start && e.seg === this.segCount);
       this.pos = at < 0 ? plan.length : at;
+    } else if (kind === "study" && this.lastRepeats != null && this.lastRepeats !== repeats) {
+      // C14: the readings per question changed mid-session; `pos` pointed into the old plan.
+      if (this.phaseState === "study") {
+        if (this.lastSeg != null) {
+          // Continue at the first reading of the question that was playing.
+          const at = plan.findIndex((e) => e.start && e.seg === this.lastSeg && e.phase === "study");
+          if (at >= 0) this.pos = at;
+        }
+      } else {
+        // Ready prompt and test: the entries after the study section do not depend on the count.
+        this.pos = plan.length - (this.lastPlanLength - this.pos);
+      }
     }
     this.lastKind = kind;
+    this.lastRepeats = kind === "study" ? repeats : null;
+    this.lastPlanLength = plan.length;
     if (kind === "study" && this.phaseState === "ready" && plan[this.pos]?.phase === "test") {
       // C12: the ready prompt went unanswered: read the material again from question 1 (no intro).
       // C13: `start` marks only the first reading of a question, so this lands on question 1's first reading.
@@ -162,14 +192,17 @@ export class CoachContentSource implements ContentSource {
     const snap = position as CoachSnapshot | null;
     const i = snap?.segmentIndex;
     const kind = this.kind();
+    const repeats = this.repeatCount();
     this.recapSegment = null;
     this.lastSeg = null;
     this.handedAny = false;
     this.lastKind = kind;
+    this.lastRepeats = kind === "study" ? repeats : null;
     if (typeof i === "number") {
       // Resume: no recap, no intro.
       this.recapPending = false;
-      const plan = this.plan(kind);
+      const plan = this.plan(kind, repeats);
+      this.lastPlanLength = plan.length;
       const n = this.pack.segments.length;
       // Resume at the question that was playing (segmentIndex points past it).
       const target = Math.max(0, Math.min(i - 1, n));
@@ -191,6 +224,7 @@ export class CoachContentSource implements ContentSource {
     } else {
       // From the beginning (new session, Radio loop): recap again unless Radio mode is on.
       this.recapPending = this.recap != null && this.isRadio?.() !== true;
+      this.lastPlanLength = this.plan(kind, repeats).length;
       this.pos = 0;
       this.segCount = 0;
       this.phaseState = "study";
@@ -209,10 +243,13 @@ export class CoachContentSource implements ContentSource {
    */
   skipToTest(): boolean {
     if (this.kind() !== "study" || this.phaseState === "test") return false;
-    const plan = this.plan("study");
+    const repeats = this.repeatCount();
+    const plan = this.plan("study", repeats);
     const at = plan.findIndex((e) => e.phase === "test");
     if (at < 0) return false;
     this.pos = at;
+    this.lastRepeats = repeats;
+    this.lastPlanLength = plan.length;
     this.phaseState = "test";
     this.lastSeg = null;
     this.segCount = 0;

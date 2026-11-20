@@ -1,4 +1,4 @@
-/** C12: study first, then test (interview packs). C13: three readings of each question in the study phase. */
+/** C12: study first, then test (interview packs). C13: three readings of each question in the study phase. C14: the number of readings is a setting. */
 import { describe, it, expect } from "vitest";
 import { CoachContentSource, INTERVIEW_ANSWER_PAUSE_MS, READY_WAIT_MS, STUDY_REPEATS } from "../content.js";
 import { SAMPLE_PACKS, type Pack } from "../packs.js";
@@ -27,7 +27,8 @@ async function take(src: CoachContentSource, count: number): Promise<TextChunk[]
   return out;
 }
 
-const INTRO = 'I have 2 questions. I will read each question and its answer three times, then move on to the next one. Say "test me" or tap "Skip to test" when you want to start the test.';
+const introFor = (times: string) => `I have 2 questions. I will read each question and its answer ${times}, then move on to the next one. Say "test me" or tap "Skip to test" when you want to start the test.`;
+const INTRO = introFor("3 times");
 const READY = 'That was all 2 questions. Say "ready" or tap "Start test" when you want to be tested. Otherwise I will read them again.';
 const T = INTERVIEW_ANSWER_PAUSE_MS;
 /** One reading of a question and its answer. */
@@ -106,6 +107,79 @@ describe("chunk order", () => {
     expect(await drain(new CoachContentSource(noAnswers, undefined, () => true))).toEqual([
       { text: "Question 1. Q one?" }, { text: "Question 2. Q two?" },
     ]);
+  });
+});
+
+describe("C14: readings per question", () => {
+  it("getter 1: intro says once, each pair is read once", async () => {
+    const src = new CoachContentSource(pack, undefined, undefined, () => 1);
+    expect(await take(src, 6)).toEqual([
+      { text: introFor("once") },
+      ...pair(1, "Q one?", "A one."),
+      ...pair(2, "Q two?", "A two."),
+      { text: READY, pauseMs: 20000 },
+    ]);
+  });
+
+  it("getter 5: five readings of question 1 before question 2", async () => {
+    const src = new CoachContentSource(pack, undefined, undefined, () => 5);
+    const chunks = await take(src, 12);
+    expect(chunks[0]).toEqual({ text: introFor("5 times") });
+    const q1 = pair(1, "Q one?", "A one.");
+    expect(chunks.slice(1, 11)).toEqual([...q1, ...q1, ...q1, ...q1, ...q1]);
+    expect(chunks[11]).toEqual({ text: "Question 2. Q two?", pauseMs: 600 });
+  });
+
+  it("bad values: 0 becomes 1, NaN becomes 3, 99 becomes 10", async () => {
+    const intro = async (v: number) => (await new CoachContentSource(pack, undefined, undefined, () => v).next())!.text;
+    expect(await intro(0)).toBe(introFor("once"));
+    expect(await intro(NaN)).toBe(introFor("3 times"));
+    expect(await intro(99)).toBe(introFor("10 times"));
+    const src = new CoachContentSource(pack, undefined, undefined, () => 99);
+    const chunks = await take(src, 22);
+    expect(chunks[21]).toEqual({ text: "Question 2. Q two?", pauseMs: 600 });
+  });
+
+  it("changing 3 to 1 after the answer of the second reading of question 1 re-reads question 1 once, then question 2", async () => {
+    let r = 3;
+    const src = new CoachContentSource(pack, undefined, undefined, () => r);
+    await take(src, 5); // intro, Q1 A1, Q1 A1
+    r = 1;
+    expect(await take(src, 3)).toEqual([
+      ...pair(1, "Q one?", "A one."),
+      { text: "Question 2. Q two?", pauseMs: 600 },
+    ]);
+    expect(src.currentSegment()).toBe(pack.segments[1]);
+  });
+
+  it("changing the count in the ready phase keeps the ready prompt and the test", async () => {
+    let r = 3;
+    const src = new CoachContentSource(pack, undefined, undefined, () => r);
+    await take(src, 14); // intro, reading, ready prompt
+    expect(src.phase).toBe("ready");
+    r = 1;
+    expect(src.skipToTest()).toBe(true);
+    expect(await src.next()).toEqual({ text: "Question 1. Q one?", pauseMs: T });
+  });
+
+  it("changing the count in the test phase does not move the test position", async () => {
+    let r = 3;
+    const src = new CoachContentSource(pack, undefined, undefined, () => r);
+    src.skipToTest();
+    expect(await src.next()).toEqual({ text: "Question 1. Q one?", pauseMs: T });
+    r = 5;
+    expect(await src.next()).toEqual({ text: "Question 2. Q two?", pauseMs: T });
+    r = 1;
+    expect(await src.next()).toBeNull();
+  });
+
+  it("changing the count after an unanswered ready prompt still restarts the reading", async () => {
+    let r = 3;
+    const src = new CoachContentSource(pack, undefined, undefined, () => r);
+    await take(src, 14);
+    r = 2;
+    expect(await src.next()).toEqual({ text: "Question 1. Q one?", pauseMs: 600 });
+    expect(src.phase).toBe("study");
   });
 });
 
