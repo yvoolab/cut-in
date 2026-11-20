@@ -74,8 +74,10 @@ describe("content source (C3)", () => {
 });
 
 describe("drill handler (C4–C6)", () => {
+  /** Interview packs are moved into the test phase (C12) so that question `n` is the current one. */
   async function at(pack: Pack, n: number, fetchFn: typeof fetch | undefined) {
     const src = new CoachContentSource(pack);
+    src.skipToTest();
     for (let i = 0; i <= n; i++) await src.next();
     return new CoachDrillHandler(src, fetchFn);
   }
@@ -194,6 +196,7 @@ describe("drill handler (C4–C6)", () => {
 describe("drill-down thread (DD-T6)", () => {
   async function at(pack: Pack, n: number, fetchFn: typeof fetch | undefined) {
     const src = new CoachContentSource(pack);
+    src.skipToTest();
     for (let i = 0; i <= n; i++) await src.next();
     return new CoachDrillHandler(src, fetchFn);
   }
@@ -274,6 +277,7 @@ describe("drill-down thread (DD-T6)", () => {
 describe("model-chosen action (DD-T14)", () => {
   async function at(pack: Pack, n: number, fetchFn: typeof fetch | undefined) {
     const src = new CoachContentSource(pack);
+    src.skipToTest();
     for (let i = 0; i <= n; i++) await src.next();
     return new CoachDrillHandler(src, fetchFn);
   }
@@ -384,6 +388,7 @@ describe("model-chosen action (DD-T14)", () => {
 describe("drill-down 'test me' (DD-T7)", () => {
   async function at(pack: Pack, n: number, fetchFn: typeof fetch | undefined) {
     const src = new CoachContentSource(pack);
+    src.skipToTest();
     for (let i = 0; i <= n; i++) await src.next();
     return new CoachDrillHandler(src, fetchFn);
   }

@@ -1,19 +1,45 @@
-/** Pack → skeleton ContentSource (C3): one text chunk per segment. */
+/** Pack → skeleton ContentSource (C3, C12): a pack becomes a list of text chunks ("plan"), read in order. */
 import type { ContentSource, TextChunk } from "../../../skeleton/src/index.js";
 import type { Pack, Segment } from "./packs.js";
 
-export interface CoachSnapshot { segmentIndex: number }
+/** C12 phase of an interview pack: reading questions + answers, waiting for "ready", or the test. */
+export type CoachPhase = "study" | "ready" | "test";
+
+/** `phase` is absent in revise-pack snapshots and in snapshots saved before C12 (those resume in study). */
+export interface CoachSnapshot { segmentIndex: number; phase?: CoachPhase }
 
 /** C8: time the learner gets to start answering an interview question (Radio off). */
 export const INTERVIEW_ANSWER_PAUSE_MS = 20000;
+/** C12: how long the "ready" prompt waits before the test starts by itself. */
+export const READY_WAIT_MS = 60000;
+
+interface Entry {
+  chunk: TextChunk;
+  /** Question index this chunk belongs to; null for intro / ready prompt. */
+  seg: number | null;
+  /** true for the chunk that reads the question (or the plain segment). */
+  start: boolean;
+  phase: CoachPhase;
+}
+
+type Kind = "revise" | "radio" | "study" | "test";
 
 export class CoachContentSource implements ContentSource {
-  /** Index of the next segment to hand out. */
-  private index = 0;
-  /** DD-T36: the recap chunk is still to be handed out (it does not count in `index`). */
+  /** Index into the current plan of the next chunk to hand out. */
+  private pos = 0;
+  /** DD-T36: the recap chunk is still to be handed out (it is not part of the plan). */
   private recapPending: boolean;
   /** DD-T36: the recap chunk is the one that was handed out last (pseudo segment, no facts). */
   private recapSegment: Segment | null = null;
+  /** Question the last handed-out chunk belongs to (null: intro, ready prompt, nothing yet). */
+  private lastSeg: number | null = null;
+  /** Anything from the plan handed out since the last seek(null)/construction. */
+  private handedAny = false;
+  /** 1 + the last question handed out (the snapshot's segmentIndex). */
+  private segCount = 0;
+  /** Phase of an interview pack with answers, Radio off. Other kinds report "test". */
+  private phaseState: CoachPhase = "study";
+  private lastKind: Kind | null = null;
 
   /**
    * @param recap   optional getter for a spoken recap of the last session (null/"" = none). It is read
@@ -29,6 +55,68 @@ export class CoachContentSource implements ContentSource {
     this.recapPending = recap != null;
   }
 
+  /** Revise packs and Radio-off-without-answers have no study phase; their `phase` is always "test". */
+  get phase(): CoachPhase {
+    return this.kind() === "study" ? this.phaseState : "test";
+  }
+
+  private hasAnswers(): boolean {
+    return this.pack.segments.some((s) => s.answer != null && s.answer.length > 0);
+  }
+
+  private kind(): Kind {
+    if (this.pack.mode !== "interview") return "revise";
+    if (this.isRadio?.() === true) return "radio";
+    return this.hasAnswers() ? "study" : "test";
+  }
+
+  private plan(kind: Kind): Entry[] {
+    const segs = this.pack.segments;
+    const n = segs.length;
+    if (n === 0) return [];
+    const q = (i: number) => `Question ${i + 1}. ${segs[i]!.text}`;
+    const testEntries = (): Entry[] =>
+      segs.map((_, i) => ({
+        chunk: { text: q(i), pauseMs: INTERVIEW_ANSWER_PAUSE_MS },
+        seg: i, start: true, phase: "test" as const,
+      }));
+    if (kind === "revise") {
+      return segs.map((s, i) => ({ chunk: { text: s.text }, seg: i, start: true, phase: "test" as const }));
+    }
+    if (kind === "radio") {
+      const out: Entry[] = [];
+      segs.forEach((s, i) => {
+        out.push({ chunk: { text: q(i) }, seg: i, start: true, phase: "test" });
+        if (s.answer) out.push({ chunk: { text: `Answer. ${s.answer}` }, seg: i, start: false, phase: "test" });
+      });
+      return out;
+    }
+    if (kind === "test") {
+      return [
+        {
+          chunk: { text: `I have ${n} questions. Answer each one out loud after I read it.` },
+          seg: null, start: false, phase: "test",
+        },
+        ...testEntries(),
+      ];
+    }
+    const out: Entry[] = [{
+      chunk: {
+        text: `I have ${n} questions. First I will read each question and its answer. Say "test me" or tap "Skip to test" when you want to start the test.`,
+      },
+      seg: null, start: false, phase: "study",
+    }];
+    segs.forEach((s, i) => {
+      out.push({ chunk: { text: q(i), pauseMs: 600 }, seg: i, start: true, phase: "study" });
+      if (s.answer) out.push({ chunk: { text: `Answer. ${s.answer}`, pauseMs: 1200 }, seg: i, start: false, phase: "study" });
+    });
+    out.push({
+      chunk: { text: `That was all ${n} questions. Say "ready" or tap "Start test" when you want to begin.`, pauseMs: READY_WAIT_MS },
+      seg: null, start: false, phase: "ready",
+    });
+    return [...out, ...testEntries()];
+  }
+
   async next(): Promise<TextChunk | null> {
     if (this.recapPending) {
       this.recapPending = false;
@@ -39,40 +127,93 @@ export class CoachContentSource implements ContentSource {
       }
     }
     this.recapSegment = null;
-    const seg = this.pack.segments[this.index];
-    if (seg == null) return null;
-    this.index++;
-    if (this.pack.mode === "interview" && this.isRadio?.() !== true) {
-      return { text: seg.text, pauseMs: INTERVIEW_ANSWER_PAUSE_MS };
+    const kind = this.kind();
+    const plan = this.plan(kind);
+    if (this.lastKind != null && this.lastKind !== kind) {
+      // Radio was switched on or off mid-session: continue at the next question of the new plan.
+      const at = plan.findIndex((e) => e.start && e.seg === this.segCount);
+      this.pos = at < 0 ? plan.length : at;
     }
-    return { text: seg.text };
+    this.lastKind = kind;
+    const e = plan[this.pos];
+    if (e == null) return null;
+    this.pos++;
+    this.handedAny = true;
+    this.lastSeg = e.seg;
+    if (e.seg != null) this.segCount = e.seg + 1;
+    if (kind === "study") this.phaseState = e.phase;
+    return e.chunk;
   }
 
   async seek(position: unknown): Promise<void> {
-    const i = (position as CoachSnapshot | null)?.segmentIndex;
+    const snap = position as CoachSnapshot | null;
+    const i = snap?.segmentIndex;
+    const kind = this.kind();
     this.recapSegment = null;
+    this.lastSeg = null;
+    this.handedAny = false;
+    this.lastKind = kind;
     if (typeof i === "number") {
-      // Resume: no recap.
+      // Resume: no recap, no intro.
       this.recapPending = false;
-      // Resume at the segment that was playing (index points past it).
-      this.index = Math.max(0, Math.min(i - 1, this.pack.segments.length));
+      const plan = this.plan(kind);
+      const n = this.pack.segments.length;
+      // Resume at the question that was playing (segmentIndex points past it).
+      const target = Math.max(0, Math.min(i - 1, n));
+      this.segCount = Math.max(0, Math.min(i, n));
+      let at: number;
+      if (kind === "study") {
+        const p = snap?.phase;
+        const phase: CoachPhase = p === "study" || p === "ready" || p === "test" ? p : "study";
+        this.phaseState = phase;
+        at = phase === "ready"
+          ? plan.findIndex((e) => e.phase === "ready")
+          : plan.findIndex((e) => e.start && e.seg === target && e.phase === phase);
+      } else if (kind === "test") {
+        at = plan.findIndex((e) => e.start && e.seg === target);
+      } else {
+        at = plan.findIndex((e) => e.start && e.seg === target);
+      }
+      this.pos = at < 0 ? plan.length : at;
     } else {
       // From the beginning (new session, Radio loop): recap again unless Radio mode is on.
       this.recapPending = this.recap != null && this.isRadio?.() !== true;
-      this.index = 0;
+      this.pos = 0;
+      this.segCount = 0;
+      this.phaseState = "study";
     }
   }
 
   snapshot(): CoachSnapshot {
-    return { segmentIndex: this.index };
+    if (this.pack.mode !== "interview") return { segmentIndex: this.segCount };
+    return { segmentIndex: this.segCount, phase: this.phase };
   }
 
-  /** Segment most recently handed out (the one playing or just played). */
+  /**
+   * C12: while studying or waiting for "ready", jump so that the next chunk is test question 1.
+   * Returns false (and does nothing) in the test phase, in Radio, for revise packs and for packs without answers.
+   */
+  skipToTest(): boolean {
+    if (this.kind() !== "study" || this.phaseState === "test") return false;
+    const plan = this.plan("study");
+    const at = plan.findIndex((e) => e.phase === "test");
+    if (at < 0) return false;
+    this.pos = at;
+    this.phaseState = "test";
+    this.lastSeg = null;
+    this.segCount = 0;
+    return true;
+  }
+
+  /** Question most recently handed out (the one playing or just played). */
   currentIndex(): number {
-    return Math.max(0, this.index - 1);
+    return this.lastSeg ?? 0;
   }
 
+  /** The question segment the last chunk belongs to; null for the intro and the ready prompt. */
   currentSegment(): Segment | null {
-    return this.recapSegment ?? this.pack.segments[this.currentIndex()] ?? null;
+    if (this.recapSegment != null) return this.recapSegment;
+    if (this.lastSeg != null) return this.pack.segments[this.lastSeg] ?? null;
+    return this.handedAny ? null : this.pack.segments[0] ?? null;
   }
 }

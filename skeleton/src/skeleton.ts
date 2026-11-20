@@ -608,6 +608,15 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
       void player.resume();
     },
 
+    skipChunk(): void {
+      if (state !== "PLAY") return;
+      // pause() cancels the speech (cancelSpeech) and invalidates the pending
+      // end / pauseMs wait of the current chunk, so it never fires chunk-ended.
+      player.pause();
+      player.dropCurrent();
+      void player.resume().catch(() => undefined);
+    },
+
     sleep(): void {
       if (state === "IDLE" || slept) return;
       slept = true;

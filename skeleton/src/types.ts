@@ -135,6 +135,11 @@ export interface SkeletonController {
   /** Resume from PAUSED → PLAY. */
   resume(): void;
   /**
+   * Only in PLAY: stop the chunk being spoken (or the wait after it), drop it
+   * and play the next chunk from the content source. No-op in other states.
+   */
+  skipChunk(): void;
+  /**
    * Stop from any active state: cancel speech and recognition, release the
    * microphone and go to PAUSED. Not resumable; start a new skeleton. (D10)
    */

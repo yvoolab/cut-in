@@ -56,6 +56,7 @@ describe("practice language in /api/coach requests (D21)", () => {
     const pack = SAMPLE_PACKS.find((p) => p.mode === "interview")!;
     const r = recorder();
     const src = new CoachContentSource(pack);
+    expect(src.skipToTest()).toBe(true); // C12: skip the study phase so next() hands out question 1
     await src.next();
     await new CoachDrillHandler(src, r.f, undefined, "fr").handle("I led a migration that cut costs by 30 percent for the whole team");
     expect(r.bodies[0]).toMatchObject({ mode: "feedback", lang: "fr" });

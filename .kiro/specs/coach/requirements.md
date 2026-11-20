@@ -39,3 +39,16 @@ The page SHALL show, next to the state label, one plain sentence that says what 
 
 ## C11 Voice choice
 The page SHALL let the learner choose the voice among those the browser offers for the practice language, remember the choice per browser, and by default prefer a higher-quality voice when the browser lists one (names marked Premium, Enhanced, Natural, Siri or Google) over the basic system voice.
+
+## C12 Study first, then test (interview packs)
+Added 2026-11-20 (product owner, after the first real-voice phone test): "Tell me first how many questions there are, read each question and then its answer, and start the test when I am ready. Let me skip the reading and go straight to the test. In Radio mode, broadcast everything: questions and answers."
+
+- A segment MAY carry an `answer` (a short model answer, two to four spoken sentences). The built-in "Interview: AI engineer" pack carries one for each of its 14 questions, taken from the owner's own study notes.
+- WHILE in `interview` mode AND Radio is off AND the pack has answers, THE SYSTEM SHALL run two phases:
+  1. **Study.** Say how many questions there are and how to skip; then for each question read `Question N. <question>` followed by `Answer. <answer>`; then say the reading is over and wait up to 60 seconds for the learner to say "ready" (or tap the button) before the test starts by itself.
+  2. **Test.** Read each question as `Question N. <question>` and wait for the answer (C8), then give feedback as today (C5 / C6).
+- WHILE in the study phase, WHEN the learner says "test me", "start the test", "ready" or "skip" (short utterance), or taps the "Skip to test" button, THE SYSTEM SHALL stop the reading and start the test at question 1. Anything else the learner says during the study phase SHALL be handled as a question about the material, never graded as an interview answer.
+- An interview pack without answers (for example questions pasted or uploaded by the learner) SHALL announce the number of questions and go straight to the test.
+- WHILE Radio is on, THE SYSTEM SHALL loop over the whole material, each question followed by its answer when it has one, with no wait and no test (C8, D10).
+- Progress SHALL remember the phase as well as the position, so tomorrow's session resumes in the same phase. A saved position from before this change resumes in the study phase.
+- The page SHALL show a "Skip to test" button only while the study phase is running (labelled "Start test" once the reading is over), and the status line (C10) SHALL say "reading the questions and answers" during the study phase instead of "your turn".

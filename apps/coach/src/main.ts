@@ -9,7 +9,7 @@ import {
 } from "../../../skeleton/src/index.js";
 import { SAMPLE_PACKS, type Pack } from "./packs.js";
 import { parseNotes, parseQuestionsWithNote, type PracticeLang } from "./notes.js";
-import { CoachContentSource } from "./content.js";
+import { CoachContentSource, type CoachPhase } from "./content.js";
 import { CoachDrillHandler } from "./drill.js";
 import { loadNotesFile, startSleepTimer } from "./radio.js";
 import { pickSpeechLang } from "./lang.js";
@@ -27,6 +27,7 @@ const sleepSel = $<HTMLSelectElement>("sleep");
 const startBtn = $<HTMLButtonElement>("start");
 const pauseBtn = $<HTMLButtonElement>("pause");
 const talkBtn = $<HTMLButtonElement>("talk");
+const skipBtn = $<HTMLButtonElement>("skip");
 const resetBtn = $<HTMLButtonElement>("reset");
 const enableBtn = $<HTMLButtonElement>("enable");
 const stateEl = $("state");
@@ -35,7 +36,7 @@ const log = $("log");
 const diag = $("diag");
 
 // Diagnostics line, shown only with ?debug=1, so a screenshot shows what the phone did.
-const BUILD = "2026-11-20d";
+const BUILD = "2026-11-20e";
 const debug = new URLSearchParams(location.search).get("debug") === "1";
 let speechStatus = "idle";
 let unlockStatus = "idle";
@@ -173,6 +174,18 @@ function currentPack(announce = false): Pack | null {
 let state: AppState = "IDLE";
 /** True after the sleep timer stopped the session; Pause stays disabled until the next Start. */
 let slept = false;
+/** C12: content source of the current session (set on Start); its phase drives #skip and the status line. */
+let source: CoachContentSource | null = null;
+
+const phase = (): CoachPhase => source?.phase ?? "test";
+
+/** C12: #skip shows only while a session runs in the study or ready phase. */
+function refreshSkip(): void {
+  const p = phase();
+  const running = source != null && state !== "IDLE" && !slept;
+  skipBtn.hidden = !(running && (p === "study" || p === "ready"));
+  skipBtn.textContent = p === "ready" ? "Start test" : "Skip to test";
+}
 
 // C10: one plain sentence about what is happening and what the learner can do.
 const QUIET_MS = 600;
@@ -185,14 +198,23 @@ let quiet = true;
 let quietTimer: ReturnType<typeof setTimeout> | null = null;
 
 function updateStatus(): void {
+  refreshSkip();
+  const p = phase();
   let text: string | null = null;
   if (state === "IDLE") text = "Press Start.";
   else if (state === "PAUSED") text = slept ? "Sleep timer finished. Press Start to listen again." : "Paused.";
   else if (state === "LISTEN") text = "Listening… keep talking, I am waiting until you finish.";
-  else if (speakingNow.size > 0) text = "Coach is speaking. You can interrupt by talking.";
+  else if (speakingNow.size > 0)
+    text = p === "study"
+      ? 'Coach is reading. Tap "Skip to test" or say "test me" to start the test.'
+      : "Coach is speaking. You can interrupt by talking.";
   else if (state === "DRILL" && !spokeSinceDrill) text = "Thinking…";
-  else if (quiet && (state === "PLAY" || state === "DRILL"))
-    text = 'Your turn: answer out loud, or hold "Hold to talk". Say "next" to move on.';
+  else if (quiet && (state === "PLAY" || state === "DRILL")) {
+    if (p === "study")
+      text = 'Reading the questions and answers. Tap "Skip to test" or say "test me" when you want to start.';
+    else if (p === "ready") text = 'Say "ready" or tap "Start test" to begin the test.';
+    else text = 'Your turn: answer out loud, or hold "Hold to talk". Say "next" to move on.';
+  }
   if (text != null) statusEl.textContent = text;
 }
 
@@ -378,6 +400,7 @@ startBtn.addEventListener("click", async () => {
   // added). It is read lazily, when the recap is about to play, so the handler may be created after the source.
   const content: CoachContentSource = new CoachContentSource(pack, () => drill.recapNote(), () => radioBox.checked);
   const drill: CoachDrillHandler = new CoachDrillHandler(content, undefined, storage, lang);
+  source = content;
   const self = createSkeleton({
     adapter: { content, drill },
     audioContext: ctx as unknown as IAudioContext,
@@ -418,7 +441,10 @@ startBtn.addEventListener("click", async () => {
       restartQuiet();
       updateStatus();
     },
-    onTranscript: line,
+    onTranscript: (who, text) => {
+      line(who, text);
+      refreshSkip();
+    },
   });
   controller = self;
   cancelSleep = startSleepTimer(Number(sleepSel.value), {
@@ -446,6 +472,15 @@ startBtn.addEventListener("click", async () => {
 pauseBtn.addEventListener("click", () => {
   if (state === "PAUSED") controller?.resume();
   else controller?.pause();
+});
+
+// C12: leave the study phase and start the test at question 1.
+skipBtn.addEventListener("click", () => {
+  if (source?.skipToTest() === true) {
+    controller?.skipChunk();
+    line("coach", "Okay, starting the test.");
+  }
+  updateStatus(); // also refreshes #skip
 });
 
 // Push-to-talk: fires the same events as the VAD, for noisy rooms or no headphones.

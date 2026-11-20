@@ -1,4 +1,4 @@
-/** Coach drill handler (C4, C5, C6). */
+/** Coach drill handler (C4, C5, C6, C12). */
 import type { DrillContext, DrillHandler, DrillResult, ReviewItem } from "../../../skeleton/src/index.js";
 import type { CoachContentSource } from "./content.js";
 import { gradeAnswer, words } from "./grade.js";
@@ -49,6 +49,13 @@ export async function askCoach(
 const REPEAT = /\b(repeat|say (that|it) again|once more)\b/i;
 const NEXT = /\b(next|continue|carry on|go on|move on|skip)\b/i;
 const TEST_ME = /\b(test|quiz) me\b/i;
+/** C12: "start the test" commands (English and French), the whole short utterance, optional filler around. */
+const START_TEST =
+  /^(?:(?:ok|okay|yes|yeah|oui|alors|please|s'il vous plaît)\s+)*(?:test me|start(?: the test)?|ready|i am ready|i'm ready|skip|skip to (?:the )?test|prêt|prête|je suis prête?|commence|commencer le test|teste-moi)(?:\s+(?:please|s'il vous plaît))?$/i;
+/** Lowercase, straight apostrophes, no punctuation except apostrophes and hyphens inside words. */
+const normalize = (s: string): string =>
+  s.toLowerCase().replace(/[’‘]/g, "'").replace(/[^\p{L}\p{N}'\- ]+/gu, " ").replace(/\s+/g, " ").trim();
+const STUDY_OFFLINE = 'I will take that after the reading. Say "test me" when you want to start the test.';
 const END_SESSION = /\b(end (the |this )?session|how did i do)\b/i;
 const NEW_SESSION = /new session|start over|from the (start|beginning)/i;
 /** DD-T35: short "new session" / "start over" spoken outside the review prompt. */
@@ -130,6 +137,20 @@ export class CoachDrillHandler implements DrillHandler {
     // sessionAction "new" here too (design P5.4), so one utterance starts a new session at once.
     if (pack.mode === "revise" && NEW_SESSION_SHORT.test(utterance) && words(utterance).length <= 4) {
       return { responseText: "Starting a new session.", sessionAction: "new" };
+    }
+
+    // C12: while studying (or waiting for "ready"), speech is either "start the test" or a question
+    // about the material. It is never an interview answer: no grading, no review card.
+    if (pack.mode === "interview" && (this.source.phase === "study" || this.source.phase === "ready")) {
+      if (words(utterance).length <= 6 && START_TEST.test(normalize(utterance)) && this.source.skipToTest()) {
+        return { responseText: "Okay, starting the test.", contentChanged: true };
+      }
+      const material =
+        seg != null
+          ? `Question: ${seg.text}${seg.answer != null && seg.answer.length > 0 ? `\nAnswer: ${seg.answer}` : ""}`
+          : packContext(pack.title, this.thread, 2000, renderNote(this.note));
+      const text = await askCoach(this.fetchFn, { mode: "question", utterance, context: material, lang: this.lang });
+      return { responseText: text ?? STUDY_OFFLINE };
     }
 
     if (seg != null && REPEAT.test(utterance) && words(utterance).length <= 6) return { responseText: seg.text };
