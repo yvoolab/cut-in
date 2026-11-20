@@ -1,4 +1,4 @@
-/** Pack → skeleton ContentSource (C3, C12): a pack becomes a list of text chunks ("plan"), read in order. */
+/** Pack → skeleton ContentSource (C3, C12, C13): a pack becomes a list of text chunks ("plan"), read in order. In the study phase each question and its answer are read STUDY_REPEATS times in a row (C13). */
 import type { ContentSource, TextChunk } from "../../../skeleton/src/index.js";
 import type { Pack, Segment } from "./packs.js";
 
@@ -12,12 +12,14 @@ export interface CoachSnapshot { segmentIndex: number; phase?: CoachPhase }
 export const INTERVIEW_ANSWER_PAUSE_MS = 20000;
 /** C12: how long the "ready" prompt waits before the reading starts again (the test never starts by itself). */
 export const READY_WAIT_MS = 20000;
+/** C13: how many times in a row the study phase reads each question with its answer. */
+export const STUDY_REPEATS = 3;
 
 interface Entry {
   chunk: TextChunk;
   /** Question index this chunk belongs to; null for intro / ready prompt. */
   seg: number | null;
-  /** true for the chunk that reads the question (or the plain segment). */
+  /** true for the chunk that reads the question (or the plain segment); in study only its first reading (C13). */
   start: boolean;
   phase: CoachPhase;
 }
@@ -102,13 +104,15 @@ export class CoachContentSource implements ContentSource {
     }
     const out: Entry[] = [{
       chunk: {
-        text: `I have ${n} questions. First I will read each question and its answer. Say "test me" or tap "Skip to test" when you want to start the test.`,
+        text: `I have ${n} questions. I will read each question and its answer three times, then move on to the next one. Say "test me" or tap "Skip to test" when you want to start the test.`,
       },
       seg: null, start: false, phase: "study",
     }];
     segs.forEach((s, i) => {
-      out.push({ chunk: { text: q(i), pauseMs: 600 }, seg: i, start: true, phase: "study" });
-      if (s.answer) out.push({ chunk: { text: `Answer. ${s.answer}`, pauseMs: 1200 }, seg: i, start: false, phase: "study" });
+      for (let r = 0; r < STUDY_REPEATS; r++) {
+        out.push({ chunk: { text: q(i), pauseMs: 600 }, seg: i, start: r === 0, phase: "study" });
+        if (s.answer) out.push({ chunk: { text: `Answer. ${s.answer}`, pauseMs: 1200 }, seg: i, start: false, phase: "study" });
+      }
     });
     out.push({
       chunk: {
@@ -140,6 +144,7 @@ export class CoachContentSource implements ContentSource {
     this.lastKind = kind;
     if (kind === "study" && this.phaseState === "ready" && plan[this.pos]?.phase === "test") {
       // C12: the ready prompt went unanswered: read the material again from question 1 (no intro).
+      // C13: `start` marks only the first reading of a question, so this lands on question 1's first reading.
       const again = plan.findIndex((e) => e.phase === "study" && e.start);
       if (again >= 0) this.pos = again;
     }

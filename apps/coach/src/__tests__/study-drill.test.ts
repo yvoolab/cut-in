@@ -24,8 +24,11 @@ function recording(text: string) {
 /** Source in "study" (after intro, Question 1 and its answer) or "ready" (after the ready prompt). */
 async function make(where: "study" | "ready", fetchFn: typeof fetch) {
   const src = new CoachContentSource(pack);
-  const steps = where === "study" ? 3 : 6;
-  for (let i = 0; i < steps; i++) await src.next();
+  if (where === "study") {
+    for (let i = 0; i < 3; i++) await src.next();
+  } else {
+    for (let i = 0; i < 100 && src.phase !== "ready"; i++) await src.next();
+  }
   expect(src.phase).toBe(where);
   return { src, d: new CoachDrillHandler(src, fetchFn) };
 }

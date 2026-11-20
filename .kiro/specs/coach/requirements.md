@@ -52,3 +52,11 @@ Added 2026-11-20 (product owner, after the first real-voice phone test): "Tell m
 - WHILE Radio is on, THE SYSTEM SHALL loop over the whole material, each question followed by its answer when it has one, with no wait and no test (C8, D10).
 - Progress SHALL remember the phase as well as the position, so tomorrow's session resumes in the same phase. A saved position from before this change resumes in the study phase.
 - The page SHALL show a "Skip to test" button only while the study phase is running (labelled "Start test" once the reading is over), and the status line (C10) SHALL say "reading the questions and answers" during the study phase instead of "your turn".
+
+## C13 One question at a time, three readings each (study phase)
+Added 2026-11-20 (product owner): "Prepare one question at a time: ask question 1, say the model answer, ask it again, say the answer again, at least three times, and only then go on to the next question."
+
+- WHILE in the study phase (C12), THE SYSTEM SHALL read each question followed by its answer three times in a row (`STUDY_REPEATS = 3`) before it moves on to the next question: Q1, A1, Q1, A1, Q1, A1, Q2, A2, ...
+- The opening line SHALL say so: `I have N questions. I will read each question and its answer three times, then move on to the next one. Say "test me" or tap "Skip to test" when you want to start the test.`
+- Everything else in C12 stays: the ready prompt after the last question, the loop back to question 1 when nobody says "ready", "Skip to test", captions (C9). A resumed session starts at the first reading of the question that was playing.
+- Radio mode (C12) and the test phase are unchanged: each question is read once.
