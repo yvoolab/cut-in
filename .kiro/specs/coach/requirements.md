@@ -43,7 +43,7 @@ The page SHALL let the learner choose the voice among those the browser offers f
 ## C12 Study first, then test (interview packs)
 Added 2026-11-20 (product owner, after the first real-voice phone test): "Tell me first how many questions there are, read each question and then its answer, and start the test when I am ready. Let me skip the reading and go straight to the test. In Radio mode, broadcast everything: questions and answers."
 
-- A segment MAY carry an `answer` (a short model answer, two to four spoken sentences). The built-in "Interview: AI engineer" pack carries one for each of its 14 questions, taken from the owner's own study notes.
+- A segment MAY carry an `answer`: the owner's complete model answer, word for word (no shortening, rewording or added sentences; any unavoidable assembly is listed to the owner). The built-in "Interview: AI engineer" pack carries one for each of its 14 questions, taken verbatim from the English sections of the owner's own study notes. (Amended 2026-11-20 14:44, product owner: "你把我的那个答案改了吗？你说每个答案缩成两三句吗？可是我要完整答案呀。")
 - WHILE in `interview` mode AND Radio is off AND the pack has answers, THE SYSTEM SHALL run two phases:
   1. **Study.** Say how many questions there are and how to skip; then for each question read `Question N. <question>` followed by `Answer. <answer>`; then say the reading is over and wait 20 seconds for the learner to say "ready" (or tap the button). Without it THE SYSTEM SHALL read the material again from question 1 and keep doing so: the test never starts by itself. (Amended the same day, product owner: "the goal is to keep you company while you learn: get familiar with the material first, while doing other things, then test; do not start with the test.")
   2. **Test.** Read each question as `Question N. <question>` and wait for the answer (C8), then give feedback as today (C5 / C6).
@@ -60,3 +60,11 @@ Added 2026-11-20 (product owner): "Prepare one question at a time: ask question 
 - The opening line SHALL say so: `I have N questions. I will read each question and its answer three times, then move on to the next one. Say "test me" or tap "Skip to test" when you want to start the test.`
 - Everything else in C12 stays: the ready prompt after the last question, the loop back to question 1 when nobody says "ready", "Skip to test", captions (C9). A resumed session starts at the first reading of the question that was playing.
 - Radio mode (C12) and the test phase are unchanged: each question is read once.
+
+## C14 The learner sets how many times each question is read
+Added 2026-11-20 (product owner): "Three times per question, or five: we should be able to set this by hand, so that someone who opens the page sees at a glance what they can do."
+
+- The page SHALL show, next to the other options, a setting `Read each question and answer` with the choices 1, 2, 3 (default) and 5 times. It SHALL be visible only when the selected pack is an interview pack with answers, and the choice SHALL be remembered in the browser (`radio-coach:repeats`).
+- THE SYSTEM SHALL use the chosen number in the study phase in place of the fixed three of C13, and the opening line SHALL name it: `... I will read each question and its answer once, then ...` for 1, `... 5 times, then ...` otherwise (digits).
+- WHEN the learner changes the setting while a session is running, THE SYSTEM SHALL apply it without a restart: in the study phase the reading continues at the first reading of the question that was playing; the ready prompt and the test keep their place.
+- Radio mode and the test phase are unchanged (each question once).
