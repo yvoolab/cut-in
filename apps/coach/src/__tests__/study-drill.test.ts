@@ -99,16 +99,16 @@ describe("C12 questions about the material", () => {
   });
 });
 
-describe("C12 test phase is unchanged", () => {
-  it("gives feedback and a review card", async () => {
+describe("test phase (C15: self-test, the spoken answer is not graded)", () => {
+  it("gives feedback, moves on to the answer, and makes no review card", async () => {
     const { f, bodies } = recording("Good. Add a number.");
     const { src, d } = await make("study", f);
     await d.handle("start the test");
     await src.next();
     const r = await d.handle("I planned the work and we delivered on time.");
-    expect(r.responseText).toBe("Good. Add a number.");
-    expect(r.reviewItems).toEqual([{ id: "t:q0", question: "Q one?", answer: "" }]);
+    expect(r).toEqual({ responseText: "Good. Add a number.", contentChanged: true });
     expect(bodies[0]!.mode).toBe("feedback");
+    expect(await src.next()).toEqual({ text: "Answer. A one.", pauseMs: 600 }); // no hint after an attempt
   });
 
   it("'next' still means carry on", async () => {

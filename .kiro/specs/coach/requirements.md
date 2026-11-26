@@ -68,3 +68,19 @@ Added 2026-11-20 (product owner): "Three times per question, or five: we should 
 - THE SYSTEM SHALL use the chosen number in the study phase in place of the fixed three of C13, and the opening line SHALL name it: `... I will read each question and its answer once, then ...` for 1, `... 5 times, then ...` otherwise (digits).
 - WHEN the learner changes the setting while a session is running, THE SYSTEM SHALL apply it without a restart: in the study phase the reading continues at the first reading of the question that was playing; the ready prompt and the test keep their place.
 - Radio mode and the test phase are unchanged (each question once).
+
+## C15 Study, then a self-test: question, hint, full answer, self-rating
+Added 2026-11-25 (product owner, 05:55:49Z, on the proposal to add a "answer first, then a hint, then the full text" drill): 「二，因为这个面试他你要测试，你总要这个人他学他已经学过了，所以我就把那个一开始把那个答案全部都摆出来，就是让他去背是学习，然后才到了测试阶段，然后你说的那个就直接出题，然后测试你那个就是后半部分，我要求他这个教练把学习部分也包括进去」. The resulting two-phase shape, with the learner rating themselves on four buttons, was approved at 05:57:33Z: 「准」.
+
+- The study phase SHALL stay as it is (C12, C13, C14): every answer is laid out first, to be learned. The test still starts only when the learner asks for it.
+- WHILE in the test phase of an interview pack with answers AND Radio is off, THE SYSTEM SHALL run each question as a self-test:
+  1. read `Question N. <question>` and wait for the learner to answer out loud (C8, 20 seconds);
+  2. WHEN no answer came, or the learner says "hint", "I don't know" or "pass", read `Hint. Your answer starts with: <first words>` (at most the first 5 words of the answer, never more than half of a short one) and wait 20 seconds again;
+  3. read `Answer. <answer>`: the owner's complete answer, word for word (C12), whether or not the learner answered;
+  4. say `Now rate yourself.` and wait 20 seconds for a rating.
+- The page SHALL show four buttons from the moment the answer is read until the question is rated: `All correct`, `Almost`, `With the hint`, `Missed`. The tapped button is the rating of the question, and the session moves on to the next question at once. A question nobody rates is not rated at all.
+- The rating SHALL be the only thing that reaches the review schedule (FSRS): `All correct` = Easy, `Almost` = Good, `With the hint` = Hard, `Missed` = Again. One button per FSRS rating; the top two follow the grades the rule-based grading already gives (all key words = Easy, most = Good), the bottom two are the product owner's ("靠提示" = Hard, "未出" = Again).
+- What the learner says during a self-test question SHALL be answered with the usual feedback (C5 / C6) as a reference only: it SHALL NOT create a review card and SHALL NOT be graded. After the answer has been read, speech is a question about the material; "next" moves on.
+- WHILE such a pack is running, THE SYSTEM SHALL NOT ask review cards by itself (no review question between two chunks, no quiz on missed cards after the session review). Self-rated cards have their own ids (`<pack>:self:q<n>`), so cards graded by the rules before this change never mix in.
+- WHEN the last question of the test has been handled, THE SYSTEM SHALL ask once more the questions whose self-rated card is due within 20 minutes (in practice: every rated question that was not `All correct`), earliest first, after the line `N questions to go over again.`; then the session review (D8) counts the ratings: `All correct` and `Almost` are right, the other two are missed.
+- A pack without answers, Radio mode and `revise` packs are unchanged.

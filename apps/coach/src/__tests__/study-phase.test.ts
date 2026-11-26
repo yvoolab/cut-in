@@ -1,6 +1,6 @@
 /** C12: study first, then test (interview packs). C13: three readings of each question in the study phase. C14: the number of readings is a setting. */
 import { describe, it, expect } from "vitest";
-import { CoachContentSource, INTERVIEW_ANSWER_PAUSE_MS, READY_WAIT_MS, STUDY_REPEATS } from "../content.js";
+import { CoachContentSource, INTERVIEW_ANSWER_PAUSE_MS, READY_WAIT_MS, SELF_RATE_WAIT_MS, STUDY_REPEATS } from "../content.js";
 import { SAMPLE_PACKS, type Pack } from "../packs.js";
 import type { TextChunk } from "../../../../skeleton/src/index.js";
 
@@ -42,6 +42,15 @@ const QA2 = [...pair(2, "Q two?", "A two."), ...pair(2, "Q two?", "A two."), ...
 /** The whole reading: 12 chunks. */
 const READING = [...QA1, ...QA2];
 const READY_CHUNK = { text: READY, pauseMs: 20000 };
+/** C15: one self-test question: question, hint, the answer word for word, rating cue. */
+const selfTest = (n: number, q: string, a: string, hint: string) => [
+  { text: `Question ${n}. ${q}`, pauseMs: T },
+  { text: `Hint. Your answer starts with: ${hint}`, pauseMs: T },
+  { text: `Answer. ${a}`, pauseMs: 600 },
+  { text: "Now rate yourself.", pauseMs: SELF_RATE_WAIT_MS },
+];
+const TEST1 = selfTest(1, "Q one?", "A one.", "A");
+const TEST2 = selfTest(2, "Q two?", "A two.", "A");
 
 describe("built-in pack", () => {
   it("has an answer for each of the 14 questions", () => {
@@ -166,10 +175,11 @@ describe("C14: readings per question", () => {
     let r = 3;
     const src = new CoachContentSource(pack, undefined, undefined, () => r);
     src.skipToTest();
-    expect(await src.next()).toEqual({ text: "Question 1. Q one?", pauseMs: T });
+    expect(await take(src, 2)).toEqual(TEST1.slice(0, 2));
     r = 5;
-    expect(await src.next()).toEqual({ text: "Question 2. Q two?", pauseMs: T });
+    expect(await take(src, 3)).toEqual([...TEST1.slice(2), TEST2[0]]);
     r = 1;
+    expect(await take(src, 3)).toEqual(TEST2.slice(1));
     expect(await src.next()).toBeNull();
   });
 
@@ -209,6 +219,8 @@ describe("phase and currentSegment", () => {
     expect(await src.next()).toEqual({ text: "Question 1. Q one?", pauseMs: T });
     expect(src.phase).toBe("test");
     expect(src.currentSegment()).toBe(pack.segments[0]);
+    await take(src, 3); // hint, answer, rating cue of question 1
+    expect(src.currentSegment()).toBe(pack.segments[0]);
     await src.next();
     expect(src.currentSegment()).toBe(pack.segments[1]);
   });
@@ -243,9 +255,7 @@ describe("skipToTest", () => {
     await take(src, 16); // intro, reading, ready, Q1, A1
     expect(src.phase).toBe("study");
     expect(src.skipToTest()).toBe(true);
-    expect(await src.next()).toEqual({ text: "Question 1. Q one?", pauseMs: T });
-    expect(await src.next()).toEqual({ text: "Question 2. Q two?", pauseMs: T });
-    expect(await src.next()).toBeNull();
+    expect(await drain(src)).toEqual([...TEST1, ...TEST2]);
   });
 
   it("returns false in the test phase, in Radio and without answers", async () => {
@@ -308,7 +318,7 @@ describe("snapshot and seek", () => {
   it("round trip in the test phase", async () => {
     const a = new CoachContentSource(pack);
     a.skipToTest();
-    await a.next(); await a.next(); // test Q1, Q2
+    await take(a, 6); // test Q1 (4 chunks), Q2, its hint
     const snap = a.snapshot();
     expect(snap).toEqual({ segmentIndex: 2, phase: "test" });
     const b = new CoachContentSource(pack);

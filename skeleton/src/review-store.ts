@@ -143,10 +143,9 @@ export class ReviewStore {
   /**
    * Return the Card with the earliest due date that is ≤ now, or null.
    * Cards whose id is in `exclude` are skipped.
-   * The returned Card is a plain ts-fsrs Card (no question/answer attached).
+   * `now` defaults to the current time; a later time also returns cards that fall due before it.
    */
-  nextDue(exclude?: ReadonlySet<string>): (Card & { id: string; question: string; answer: string }) | null {
-    const now = new Date();
+  nextDue(exclude?: ReadonlySet<string>, now: Date = new Date()): (Card & { id: string; question: string; answer: string }) | null {
     const map = loadAll(this._storage);
     let best: { id: string; stored: StoredCard } | null = null;
 

@@ -109,7 +109,9 @@ describe("drill handler (C4–C6)", () => {
   });
 
   it("interview: online feedback, offline fallback, question comes back as a card", async () => {
-    const online = await at(interview, 0, okFetch("Strong answer. Quantify the deadline."));
+    // C5 as written holds for a pack without answers; with answers the test is a self-test (C15, self-test.test.ts).
+    const plain: Pack = { ...interview, segments: interview.segments.map(({ text }) => ({ text })) };
+    const online = await at(plain, 1, okFetch("Strong answer. Quantify the deadline.")); // intro, question 1
     const r1 = await online.handle("I planned the work and we delivered on time.");
     expect(r1.responseText).toBe("Strong answer. Quantify the deadline.");
     expect(r1.reviewItems).toEqual([{ id: "ai-engineer:q0", question: interview.segments[0]!.text, answer: "" }]);

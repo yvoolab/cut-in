@@ -1,4 +1,4 @@
-/** Coach drill handler (C4, C5, C6, C12). */
+/** Coach drill handler (C4, C5, C6, C12, C15). */
 import type { DrillContext, DrillHandler, DrillResult, ReviewItem } from "../../../skeleton/src/index.js";
 import type { CoachContentSource } from "./content.js";
 import { gradeAnswer, words } from "./grade.js";
@@ -55,6 +55,10 @@ const START_TEST =
 /** Lowercase, straight apostrophes, no punctuation except apostrophes and hyphens inside words. */
 const normalize = (s: string): string =>
   s.toLowerCase().replace(/[’‘]/g, "'").replace(/[^\p{L}\p{N}'\- ]+/gu, " ").replace(/\s+/g, " ").trim();
+/** C15: "I am stuck" during a self-test question (English and French), the whole short utterance. */
+const STUCK =
+  /^(?:(?:a |give me a |un |donne-moi un )?(?:hint|indice)|i don't know|i do not know|no idea|pass|je ne sais pas|aucune idée|je passe)(?:\s+(?:please|s'il vous plaît))?$/i;
+const RATE_OFFLINE = 'Rate yourself with one of the four buttons, or say "next".';
 const STUDY_OFFLINE = 'I will take that after the reading. Say "test me" when you want to start the test.';
 const END_SESSION = /\b(end (the |this )?session|how did i do)\b/i;
 const NEW_SESSION = /new session|start over|from the (start|beginning)/i;
@@ -154,6 +158,28 @@ export class CoachDrillHandler implements DrillHandler {
     }
 
     if (seg != null && REPEAT.test(utterance) && words(utterance).length <= 6) return { responseText: seg.text };
+
+    // C15: self-test. What the learner says is an attempt, never a grade: the review card is rated by the
+    // learner's own button (main.ts), so no review item and no grade leave from here.
+    const step = this.source.testStep;
+    if (step != null && seg != null) {
+      const short = words(utterance).length <= 6;
+      if (step === "ask" || step === "hint") {
+        // Stuck or "next": drop the question chunk, so the hint (or, after the hint, the answer) comes next.
+        if (short && STUCK.test(normalize(utterance))) return { responseText: "", contentChanged: true };
+        if (short && NEXT.test(utterance)) return { responseText: "Okay. Carrying on.", contentChanged: true };
+        this.source.markAnswered();
+        // Rule-based or model feedback stays as a reference only; then the answer is read word for word.
+        const text =
+          (await askCoach(this.fetchFn, { mode: "feedback", utterance, context: seg.text, lang: this.lang })) ??
+          buildFeedback(utterance);
+        return { responseText: text, contentChanged: true };
+      }
+      if (short && NEXT.test(utterance)) return { responseText: "Okay. Carrying on.", contentChanged: true };
+      const material = `Question: ${seg.text}\nAnswer: ${seg.answer ?? ""}`;
+      const text = await askCoach(this.fetchFn, { mode: "question", utterance, context: material, lang: this.lang });
+      return { responseText: text ?? RATE_OFFLINE };
+    }
 
     if (NEXT.test(utterance) && words(utterance).length <= 6) return { responseText: "Okay. Carrying on." };
 

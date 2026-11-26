@@ -30,6 +30,8 @@
   #enable { width: 100%; background: var(--accent); border-color: var(--accent); color: #fff; }
   #enable[hidden] { display: none; }
   #skip[hidden] { display: none; }
+  #rate[hidden] { display: none; }
+  #rate button { flex: 1 1 40%; }
   #talk { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   #talk.held { background: var(--accent); border-color: var(--accent); color: #fff; }
   button:disabled { opacity: .45; cursor: default; }
@@ -90,10 +92,16 @@
     <button id="skip" hidden>Skip to test</button>
     <button id="reset">Reset progress</button>
   </div>
+  <div id="rate" class="row" hidden role="group" aria-label="Rate your answer">
+    <button data-rate="correct">All correct</button>
+    <button data-rate="close">Almost</button>
+    <button data-rate="hint">With the hint</button>
+    <button data-rate="missed">Missed</button>
+  </div>
   <button id="enable" hidden>No sound yet. Tap here to enable sound.</button>
   <p>State: <span id="state" class="state">IDLE</span></p>
   <p id="status" class="hint" aria-live="polite"></p>
-  <p class="hint">Start: begin, and allow the microphone. Pause: pause or resume while the coach is reading. Hold to talk: keep it pressed while you speak and release when you are done (use it when the coach does not hear you). Skip to test: stop the reading and start the questions. Reset progress: forget where you were in this pack. Say "repeat" to hear a part again. In Radio mode the material loops until you stop it or the timer ends. Each question and its answer are read the chosen number of times before the next one.</p>
+  <p class="hint">Start: begin, and allow the microphone. Pause: pause or resume while the coach is reading. Hold to talk: keep it pressed while you speak and release when you are done (use it when the coach does not hear you). Skip to test: stop the reading and start the questions. Reset progress: forget where you were in this pack. Say "repeat" to hear a part again. In Radio mode the material loops until you stop it or the timer ends. Each question and its answer are read the chosen number of times before the next one. In the test, answer out loud; if nothing comes (or you say "hint") you get the first words, then your full answer is read, and you rate yourself with one of four buttons. The questions you did not rate "All correct" come back once at the end.</p>
   <div id="log" aria-live="polite"></div>
   <p id="diag" class="hint" hidden></p>
 </main>

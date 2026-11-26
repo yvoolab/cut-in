@@ -144,6 +144,12 @@ export interface SkeletonController {
    * microphone and go to PAUSED. Not resumable; start a new skeleton. (D10)
    */
   sleep(): void;
+  /**
+   * Record a rating the app collected itself (for example a self-rating button): the card is
+   * created when new, rated in the review store and counted in the session review.
+   * Grade: 1 Again · 2 Hard · 3 Good · 4 Easy.
+   */
+  rateCard(item: ReviewItem, grade: 1 | 2 | 3 | 4): void;
   /** Tear down all resources. */
   dispose(): void;
 }

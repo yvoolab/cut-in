@@ -70,6 +70,12 @@ export interface SkeletonOptions {
    * from the start when it ends. Barge-in still works. Default: off.
    */
   radio?: () => boolean;
+  /**
+   * Read live: when it returns false the skeleton asks no review questions by itself (none after a
+   * chunk, no quiz on missed cards after the session review). The app then rates cards with
+   * `rateCard`. Default: on.
+   */
+  reviewPrompts?: () => boolean;
   /** Called after every state change (for a UI state label). */
   onStateChange?: (state: AppState) => void;
   /** Called with what the user said and what the coach said back. */
@@ -133,6 +139,7 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
   } = options;
 
   const radioOn = (): boolean => options.radio?.() === true;
+  const promptsOn = (): boolean => options.reviewPrompts?.() !== false;
 
   // ---- Sub-systems ----
   // Use an injected event bus when provided (e.g. integration tests that need
@@ -484,7 +491,7 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
   // T12 — after each chunk ends, ask a due review question before new content.
   async function afterChunkEnded(): Promise<void> {
     // D10: Radio mode never interrupts the stream with review questions.
-    const due = radioOn() ? null : reviewStore.nextDue(skippedQuizIds);
+    const due = radioOn() || !promptsOn() ? null : reviewStore.nextDue(skippedQuizIds);
     if (due == null) {
       await player.resume().catch(() => undefined); // advance to next chunk
       return;
@@ -535,7 +542,7 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
    */
   function keepGoing(): void {
     pendingSessionPrompt = false;
-    if (stats.missed.size > 0) {
+    if (stats.missed.size > 0 && promptsOn()) {
       quiz = {
         queue: [...stats.missed.values()].map((c) => ({ id: c.id, question: c.question, answer: c.answer })),
         asked: new Set<string>(),
@@ -633,6 +640,11 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
       state = "PAUSED";
       onStateChange?.(state);
       saveSession();
+    },
+
+    rateCard(item: ReviewItem, grade: 1 | 2 | 3 | 4): void {
+      reviewStore.upsert(item);
+      rate(item, grade);
     },
 
     dispose(): void {

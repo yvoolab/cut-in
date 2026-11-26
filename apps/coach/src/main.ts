@@ -1,6 +1,7 @@
 /** Browser entry (C7): wires the coach adapter into the skeleton. */
 import {
   createSkeleton,
+  ReviewStore,
   type AppState,
   type IAudioContext,
   type IVADAudioContext,
@@ -11,6 +12,7 @@ import { SAMPLE_PACKS, type Pack } from "./packs.js";
 import { parseNotes, parseQuestionsWithNote, type PracticeLang } from "./notes.js";
 import { CoachContentSource, type CoachPhase } from "./content.js";
 import { CoachDrillHandler } from "./drill.js";
+import { dueSelfSegs, isSelfKey, selfCardId, SELF_LABEL, SELF_RATING } from "./selftest.js";
 import { loadNotesFile, startSleepTimer } from "./radio.js";
 import { pickSpeechLang } from "./lang.js";
 
@@ -30,6 +32,7 @@ const startBtn = $<HTMLButtonElement>("start");
 const pauseBtn = $<HTMLButtonElement>("pause");
 const talkBtn = $<HTMLButtonElement>("talk");
 const skipBtn = $<HTMLButtonElement>("skip");
+const rateRow = $("rate");
 const resetBtn = $<HTMLButtonElement>("reset");
 const enableBtn = $<HTMLButtonElement>("enable");
 const stateEl = $("state");
@@ -38,7 +41,7 @@ const log = $("log");
 const diag = $("diag");
 
 // Diagnostics line, shown only with ?debug=1, so a screenshot shows what the phone did.
-const BUILD = "2026-11-20e";
+const BUILD = "2026-11-26a";
 const debug = new URLSearchParams(location.search).get("debug") === "1";
 let speechStatus = "idle";
 let unlockStatus = "idle";
@@ -228,6 +231,9 @@ let slept = false;
 /** C12: content source of the current session (set on Start); its phase drives #skip and the status line. */
 let source: CoachContentSource | null = null;
 
+/** C15: id of the pack `source` reads (the self-rated cards are named after it). */
+let sourcePackId: string | null = null;
+
 const phase = (): CoachPhase => source?.phase ?? "test";
 
 /** C12: #skip shows only while a session runs in the study or ready phase. */
@@ -236,6 +242,8 @@ function refreshSkip(): void {
   const running = source != null && state !== "IDLE" && !slept;
   skipBtn.hidden = !(running && (p === "study" || p === "ready"));
   skipBtn.textContent = p === "ready" ? "Start test" : "Skip to test";
+  // C15: the four self-rating buttons show from the moment the answer is read until the question is rated.
+  rateRow.hidden = !(running && source?.awaitingRating === true);
 }
 
 // C10: one plain sentence about what is happening and what the learner can do.
@@ -264,6 +272,9 @@ function updateStatus(): void {
     if (p === "study")
       text = 'Reading the questions and answers. Tap "Skip to test" or say "test me" when you want to start.';
     else if (p === "ready") text = 'Say "ready" or tap "Start test" to begin the test.';
+    else if (source?.awaitingRating === true) text = "Rate yourself: All correct, Almost, With the hint, or Missed.";
+    else if (source?.testStep === "ask") text = 'Your turn: answer out loud. If nothing comes, wait or say "hint".';
+    else if (source?.testStep === "hint") text = "Your turn: try again with the hint. The full answer comes next.";
     else text = 'Your turn: answer out loud, or hold "Hold to talk". Say "next" to move on.';
   }
   if (text != null) statusEl.textContent = text;
@@ -456,9 +467,11 @@ startBtn.addEventListener("click", async () => {
     () => drill.recapNote(),
     () => radioBox.checked,
     () => Number(repeatsSelect.value),
+    () => dueSelfSegs(new ReviewStore(storage), pack.id), // C15: same storage as the skeleton's review store
   );
   const drill: CoachDrillHandler = new CoachDrillHandler(content, undefined, storage, lang);
   source = content;
+  sourcePackId = pack.id;
   const self = createSkeleton({
     adapter: { content, drill },
     audioContext: ctx as unknown as IAudioContext,
@@ -490,6 +503,8 @@ startBtn.addEventListener("click", async () => {
     eventBus: bus,
     sessionReview: true,
     radio: () => radioBox.checked,
+    // C15: in a self-test pack only the learner's own rating reaches the review schedule.
+    reviewPrompts: () => !content.selfTest,
     onStateChange: (s) => {
       if (s === "DRILL" && state !== "DRILL") spokeSinceDrill = false;
       state = s;
@@ -539,6 +554,21 @@ skipBtn.addEventListener("click", () => {
     line("coach", "Okay, starting the test.");
   }
   updateStatus(); // also refreshes #skip
+});
+
+// C15: self-rating. The tapped button is the rating; the session moves on to the next question.
+rateRow.addEventListener("click", (e) => {
+  const key = (e.target as HTMLElement).dataset["rate"];
+  const seg = source?.currentSegment();
+  if (!isSelfKey(key) || source == null || seg == null || sourcePackId == null || !source.awaitingRating) return;
+  controller?.rateCard(
+    { id: selfCardId(sourcePackId, source.currentIndex()), question: seg.text, answer: seg.answer ?? "" },
+    SELF_RATING[key],
+  );
+  source.markRated();
+  line("you", `Self-rating: ${SELF_LABEL[key]}`);
+  controller?.skipChunk();
+  updateStatus(); // also hides the buttons
 });
 
 // Push-to-talk: fires the same events as the VAD, for noisy rooms or no headphones.
