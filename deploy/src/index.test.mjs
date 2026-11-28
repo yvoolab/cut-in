@@ -95,6 +95,16 @@ test("unknown lang becomes en; agent mode accepted", async () => {
   assert.deepEqual(JSON.parse(seen[0].init.body), { ...good, mode: "agent", lang: "en" });
 });
 
+test("generate mode is accepted, topic cut to 120 chars, upstream JSON passed through", async () => {
+  const { env } = makeEnv();
+  const draft = { items: [{ q: "What is RAG?", a: "Retrieval augmented generation." }] };
+  const seen = stubFetch(() => new Response(JSON.stringify(draft), { status: 200 }));
+  const res = await handle(post({ mode: "generate", utterance: "x".repeat(300), context: "", lang: "en" }), env);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), draft);
+  assert.deepEqual(JSON.parse(seen[0].init.body), { mode: "generate", utterance: "x".repeat(120), context: "", lang: "en" });
+});
+
 test("rejects invalid bodies with 400 and no upstream call", async () => {
   const { env } = makeEnv();
   const seen = stubFetch(() => new Response("{}", { status: 200 }));

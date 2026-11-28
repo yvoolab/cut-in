@@ -15,6 +15,7 @@ import { CoachDrillHandler } from "./drill.js";
 import { dueSelfSegs, isSelfKey, selfCardId, SELF_LABEL, SELF_RATING } from "./selftest.js";
 import { loadNotesFile, startSleepTimer } from "./radio.js";
 import { pickSpeechLang } from "./lang.js";
+import { draftQuestions, draftToNotes } from "./draft.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const packSel = $<HTMLSelectElement>("pack");
@@ -22,6 +23,8 @@ const notes = $<HTMLTextAreaElement>("notes");
 const upload = $("upload");
 const fileIn = $<HTMLInputElement>("file");
 const useAs = $<HTMLSelectElement>("useas");
+const topicIn = $<HTMLInputElement>("topic");
+const draftBtn = $<HTMLButtonElement>("draft");
 const radioBox = $<HTMLInputElement>("radio");
 const langSel = $<HTMLSelectElement>("lang");
 const voiceSel = $<HTMLSelectElement>("voice");
@@ -87,6 +90,42 @@ repeatsSelect.addEventListener("change", () => {
     // storage unavailable: the choice still applies to this page
   }
 });
+
+// C16: the notes box and "Use as" are remembered per browser (text over 50 000 characters is not stored).
+const NOTES_KEY = "radio-coach:notes";
+const USEAS_KEY = "radio-coach:useas";
+const DRAFT_KEY = "radio-coach:draft";
+const MAX_STORED_NOTES = 50000;
+try {
+  const storedNotes = localStorage.getItem(NOTES_KEY);
+  if (storedNotes != null) notes.value = storedNotes;
+  const storedUseAs = localStorage.getItem(USEAS_KEY);
+  if (storedUseAs === "notes" || storedUseAs === "questions") useAs.value = storedUseAs;
+} catch {
+  // storage unavailable: start empty
+}
+function saveNotes(): void {
+  try {
+    if (notes.value.length > MAX_STORED_NOTES) localStorage.removeItem(NOTES_KEY);
+    else localStorage.setItem(NOTES_KEY, notes.value);
+  } catch {
+    // storage unavailable: the text still works on this page
+  }
+}
+function saveUseAs(): void {
+  try {
+    localStorage.setItem(USEAS_KEY, useAs.value);
+  } catch {
+    // storage unavailable
+  }
+}
+/** The last text the coach drafted into the notes box; the box may be redrafted while it still holds it. */
+let lastDraft = "";
+try {
+  lastDraft = localStorage.getItem(DRAFT_KEY) ?? "";
+} catch {
+  // storage unavailable
+}
 
 // C11: voice choice, remembered per practice language.
 const voiceKey = (lang: PracticeLang): string => `radio-coach:voice:${lang}`;
@@ -224,6 +263,8 @@ syncRepeatsRow();
 // Notes and uploads are parsed on demand, so re-check when the way they are used changes or a file is loaded.
 useAs.addEventListener("change", syncRepeatsRow);
 notes.addEventListener("input", syncRepeatsRow);
+useAs.addEventListener("change", saveUseAs);
+notes.addEventListener("input", saveNotes);
 
 let state: AppState = "IDLE";
 /** True after the sleep timer stopped the session; Pause stays disabled until the next Start. */
@@ -400,10 +441,49 @@ fileIn.addEventListener("change", async () => {
   const r = await loadNotesFile(f);
   if (r.ok) {
     notes.value = r.text;
+    saveNotes();
     syncRepeatsRow();
     if (r.note != null) line("coach", r.note);
   } else line("coach", r.error);
   fileIn.value = "";
+});
+
+// C16: no material? The coach drafts questions and answers for a topic. The learner's own text is never overwritten.
+draftBtn.addEventListener("click", async () => {
+  const topic = topicIn.value.trim();
+  if (topic.length < 2) {
+    topicIn.focus();
+    return;
+  }
+  const current = notes.value.trim();
+  if (current.length > 0 && current !== lastDraft.trim()) {
+    line("coach", "Your notes box is not empty. Clear it first if you want a draft.");
+    return;
+  }
+  draftBtn.disabled = true;
+  line("coach", "Drafting questions and answers. This can take half a minute.");
+  try {
+    const items = await draftQuestions(globalThis.fetch?.bind(globalThis), topic, practiceLang());
+    if (items == null) {
+      line("coach", "Could not draft questions right now. Paste your own, or try again in a moment.");
+      return;
+    }
+    const text = draftToNotes(items);
+    notes.value = text;
+    useAs.value = "questions";
+    lastDraft = text;
+    try {
+      localStorage.setItem(DRAFT_KEY, text);
+    } catch {
+      // storage unavailable
+    }
+    saveNotes();
+    saveUseAs();
+    syncRepeatsRow();
+    line("coach", `Drafted ${items.length} questions for "${topic}". An AI model wrote them: read and correct them above, then tap Start.`);
+  } finally {
+    draftBtn.disabled = false;
+  }
 });
 
 let controller: SkeletonController | null = null;

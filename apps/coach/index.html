@@ -24,6 +24,8 @@
   .opts select, #upload select { width: auto; padding: 6px 10px; }
   #upload { margin-top: 10px; }
   #upload[hidden] { display: none; }
+  #topic { width: 100%; padding: 8px 10px; margin-top: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font: inherit; color: inherit; }
+  #draft { margin-bottom: 12px; }
   #upload label { display: block; margin-bottom: 6px; }
   button { padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
   #start { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -49,6 +51,10 @@
   <select id="pack" aria-label="Coaching pack"></select>
   <textarea id="notes" hidden aria-label="Your notes" placeholder="Paste your notes. Lines like 'Term: definition' or 'X is Y.' become quiz questions."></textarea>
   <div id="upload" hidden>
+    <label>No material? Type a job title or a topic
+      <input id="topic" type="text" maxlength="80" placeholder="e.g. Data analyst">
+    </label>
+    <button id="draft" type="button">Draft questions and answers</button>
     <label>Or load a .txt, .md, .pdf or .docx file (up to 10 MB, read in your browser, never uploaded)
       <input id="file" type="file" accept=".txt,.md,.pdf,.docx,text/plain,text/markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
     </label>

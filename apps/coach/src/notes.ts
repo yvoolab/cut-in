@@ -131,13 +131,40 @@ export function parseQuestionsWithNote(
   const topicCount = lines.filter((l) => topicOf(l) != null).length;
   const qCount = lines.filter((l) => questionOf(l) != null).length;
   const useTopics = topicCount >= 3 || (qCount === 0 && topicCount > 0);
-  const texts: string[] = [];
+  // C16: "A: …" right after a real question line starts its answer; non-question, non-heading lines continue it.
+  const ANSWER_START = /^\s*(?:A|Answer|R|Réponse)\s*:\s*(.*)$/i;
+  const texts: { text: string; answer?: string }[] = [];
+  let lastIsQuestion = false;
+  let open = false;
   for (const l of lines) {
-    const q = questionOf(l);
-    if (q != null) texts.push(q);
-    else if (useTopics) {
+    const am = ANSWER_START.exec(l);
+    // An answer start is tested before the question test, so "A: …?" is an answer, not a new question.
+    if (am != null && !open && lastIsQuestion && texts[texts.length - 1]!.answer === undefined) {
+      open = true;
+      const piece = am[1]!.trim();
+      if (piece.length > 0) texts[texts.length - 1]!.answer = piece;
+      continue;
+    }
+    const q = open && am != null ? null : questionOf(l);
+    if (q != null) {
+      texts.push({ text: q });
+      lastIsQuestion = true;
+      open = false;
+      continue;
+    }
+    if (open && (am != null || headingOf(l) == null)) {
+      const last = texts[texts.length - 1]!;
+      const piece = l.trim();
+      if (piece.length > 0) last.answer = last.answer === undefined ? piece : `${last.answer} ${piece}`;
+      continue;
+    }
+    open = false;
+    if (useTopics) {
       const t = topicOf(l);
-      if (t != null) texts.push(lang === "fr" ? `Expliquez ${t}.` : `Explain ${t}.`);
+      if (t != null) {
+        texts.push({ text: lang === "fr" ? `Expliquez ${t}.` : `Explain ${t}.` });
+        lastIsQuestion = false;
+      }
     }
   }
   let note: string | null = null;
@@ -146,7 +173,7 @@ export function parseQuestionsWithNote(
       qCount === 0
         ? 'No lines ending with a question mark were found, so I made one "Explain …" question per numbered heading.'
         : 'I added one "Explain …" question per numbered heading to your question lines.';
-  const segments: Segment[] = texts.map((text) => ({ text }));
+  const segments: Segment[] = texts.map((t) => (t.answer !== undefined ? { text: t.text, answer: t.answer } : { text: t.text }));
   return { pack: { id: `questions-${now}`, title: "My questions", mode: "interview", segments }, note };
 }
 
