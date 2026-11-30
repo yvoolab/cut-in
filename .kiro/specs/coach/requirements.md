@@ -103,4 +103,11 @@ Added 2026-11-30 (product owner: "the title has to change: this is not a radio, 
 - Everything a visitor can read SHALL say `Cut In`: the coach page title and heading are `Cut In Coach`, the storybook page title and heading are `Cut In Storybook`, the dev server's start line says `Cut In`, the README title is `Cut In`.
 - The coach page SHALL show the tagline `The content player you can interrupt.` directly under its heading.
 - Storage keys keep their `radio-coach:` prefix, so packs, notes, settings and review progress saved before the rename are still there. Package names and folder names are not renamed.
-- The `Radio` switch keeps its name: it is one mode of the player (the pack loops, nothing is asked).
+- The `Radio` switch keeps its name: it is one mode of the player (the pack loops, nothing is asked). Superseded by C18.
+
+## C18 The Radio switch is called "Listen only"
+Added 2026-11-30 (product owner asked whether "Radio" was ambiguous now that the product is no longer a radio; she approved the new label with one word: "改").
+
+- The switch on the coach page SHALL read `Listen only: loop the pack, no questions`.
+- The hint paragraph SHALL say `In Listen only mode` where it said `In Radio mode`; the rest of that sentence is unchanged.
+- Nothing else is renamed: the checkbox id `radio`, the `radio.ts` module, code identifiers, comments, storage keys and test names stay as they are, so saved settings still apply.

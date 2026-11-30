@@ -84,3 +84,10 @@ _Req: C7_
 
 **C-T14** — Write `src/__tests__/drill.integration.test.ts`: use a stub `CoachContentSource` seeded with two segments and stub `fetch`. Run: `handle` with no context (revise) → assert `ReviewItem[]` returned; `handle` with `context.review` → assert grade and response text; confirm `currentSegment` advances after `seek`.
 _Req: C3, C4, C5_
+
+---
+
+## Naming
+
+- [x] **C-T15** — Rename the Radio switch label in `apps/coach/index.html` to `Listen only: loop the pack, no questions` and say `In Listen only mode` in the hint paragraph. Checkbox id `radio`, `radio.ts`, identifiers, storage keys and tests stay as they are.
+_Req: C18_
