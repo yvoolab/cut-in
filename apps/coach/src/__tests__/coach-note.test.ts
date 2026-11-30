@@ -130,6 +130,42 @@ describe("session note: recording and pinning (DD-T34)", () => {
   });
 });
 
+describe("session note: leading filler words (D27)", () => {
+  /** Fresh handler (no open thread) per utterance; returns what the note recorded. */
+  async function recorded(utterance: string): Promise<string[]> {
+    const storage = memStorage();
+    const { d } = await at(revise, 1, agent("Fine.").f, storage);
+    await d.handle(utterance);
+    return loadNote(storage).asked;
+  }
+
+  it.each([
+    "wait what is the difference between 401 and 403",
+    "okay so why is that",
+    "Wait. What does 429 mean",
+    "um, uh, hey sorry could you explain 429",
+  ])("%j is recorded as asked, verbatim", async (u) => {
+    expect(await recorded(u)).toEqual([u]);
+  });
+
+  it.each(["wait", "okay test me", "so", "okay I see"])("%j is not recorded as asked", async (u) => {
+    expect(await recorded(u)).toEqual([]);
+  });
+
+  it("a filler prefix alone does not make a word like 'android' or 'something' a filler", async () => {
+    expect(await recorded("android is a system")).toEqual([]);
+    expect(await recorded("something is odd")).toEqual([]);
+  });
+
+  it("an open thread still makes any speech a question (rule unchanged)", async () => {
+    const storage = memStorage();
+    const { d } = await at(revise, 1, agent("Fine.").f, storage);
+    await d.handle("what is an API?");
+    await d.handle("wait");
+    expect(loadNote(storage).asked).toEqual(["what is an API?", "wait"]);
+  });
+});
+
 describe("session note: save and load (DD-T32)", () => {
   it("a new handler on the same storage starts with the previous handler's note", async () => {
     const storage = memStorage();

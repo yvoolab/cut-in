@@ -172,3 +172,11 @@ Added 2026-11-30. A full session was driven with synthesized learner speech thro
 ## D26 Verification
 - Unit tests: the review sentence with a missed question that ends in `?`; the end-of-pack line is spoken once after "keep going" with nothing missed, and once after the missed cards have been quizzed; not spoken in Radio mode; "new session" and Start both restart from the beginning afterwards.
 - `npm test` and both type checks stay green.
+
+## D27 A question that starts with "wait", "okay" or "so" is still a question
+Added 2026-11-30. In a real-voice run the learner cut in with "Wait. What is the difference between 401 and 403?"; the recognizer returns no punctuation, so the utterance arrived as `wait what is the difference between 401 and 403`. It was answered, but it was not recorded as a question in the session note (D15), so the next session could not say "Last time you asked about …". People often start a question with a filler word.
+
+- WHEN the learner's utterance (trimmed, case-insensitive) starts with one or more of the filler words `wait`, `ok`, `okay`, `so`, `um`, `uh`, `hey`, `sorry`, `hmm`, `and`, `but` (each optionally followed by `,` or `.`), THE SYSTEM SHALL judge whether it is a question by the rest of the utterance, with the same rule as today (ends with `?`, or starts with what / why / how / when / where / who / which / can / could / is / are / does / do, or a follow-up thread is open).
+- The text recorded in the note stays the learner's full utterance as recognized (filler words included), as today.
+- Only the question test changes. Intent matching ("test me", "repeat", "new session", …) is unchanged.
+- Verification: unit tests for `wait what is the difference between 401 and 403`, `okay so why is that`, `Wait. What does 429 mean`, all recorded as asked; `wait` alone and `okay test me` are not recorded as asked. `npm test` and both type checks stay green.

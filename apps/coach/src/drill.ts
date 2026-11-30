@@ -65,6 +65,11 @@ const NEW_SESSION = /new session|start over|from the (start|beginning)/i;
 /** DD-T35: short "new session" / "start over" spoken outside the review prompt. */
 const NEW_SESSION_SHORT = /new session|start over/i;
 const QUESTION = /\?$|^(what|why|how|when|where|who|which|can|could|is|are|does|do)\b/i;
+/** D27: leading filler words (each optionally followed by "," or ".") that do not change whether it is a question. */
+const LEADING_FILLER = /^(?:(?:wait|ok|okay|so|um|uh|hey|sorry|hmm|and|but)\b[,.]?\s*)+/i;
+/** D27: question test applied to the utterance without its leading filler words. */
+const looksLikeQuestion = (utterance: string): boolean =>
+  QUESTION.test(utterance.trim().replace(LEADING_FILLER, "").trim());
 const RESULT = /\b\d+|\b(increased|reduced|saved|cut|grew|delivered|launched|shipped|won|improved)\b/i;
 /** Sentence-final punctuation, ASCII and full-width. */
 const ENDS_SENTENCE = /[.!?。！？]$/;
@@ -216,7 +221,8 @@ export class CoachDrillHandler implements DrillHandler {
     }
 
     // revise mode: while a thread is open, any non-control speech counts as a question
-    const isQuestion = seg != null && (QUESTION.test(utterance.trim()) || this.thread.length > 0);
+    // D27: leading filler words ("wait", "okay so", …) are ignored by the question test only.
+    const isQuestion = seg != null && (looksLikeQuestion(utterance) || this.thread.length > 0);
 
     // the model decides what happens next (one attempt only)
     if (seg != null) {
