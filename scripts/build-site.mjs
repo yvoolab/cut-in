@@ -1,4 +1,4 @@
-// Copies exactly what server.mjs serves into deploy/public/ (same paths), for the radio-coach Worker.
+// Copies exactly what server.mjs serves into deploy/public/ (same paths), for the Cut In site Worker.
 // Skips TypeScript sources, tests, source maps and env/secret files. Node stdlib only.
 // Usage: npm run build   (so dist/ exists)   then   npm run build:site
 import { cpSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";

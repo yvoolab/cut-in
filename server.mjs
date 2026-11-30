@@ -216,6 +216,6 @@ export const server = createServer(async (req, res) => {
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   server.listen(PORT, "127.0.0.1", () => {
     const llm = (process.env.COACH_PROXY_URL && process.env.COACH_TOKEN) ? "proxy" : process.env.ANTHROPIC_API_KEY ? "on" : "off (offline rules)";
-    console.log(`Radio Coach on http://localhost:${PORT}  LLM: ${llm}`);
+    console.log(`Cut In on http://localhost:${PORT}  LLM: ${llm}`);
   });
 }

@@ -96,3 +96,11 @@ Added 2026-11-28 (product owner, on a note about a revision app that builds quiz
 - **The draft is the learner's material from then on.** The learner may edit it freely before Start; what is read and tested is the text in the box, word for word (C12).
 - **Remembered.** The notes box and the "Use as" choice SHALL be remembered in the browser (`radio-coach:notes`, `radio-coach:useas`; text over 50 000 characters is not stored), so a drafted or pasted pack and its progress are still there tomorrow.
 - **Service.** The front Worker SHALL accept mode `generate` (topic cut to 120 characters, upstream time-out 40 seconds instead of 10) and pass the upstream JSON `{ items: [{ q, a }] }` through. The upstream keeps its own monthly budget for drafts, apart from the spoken feedback. The per-IP rate limit (D23) applies unchanged. The stdlib dev server (`server.mjs`) does not draft: there the button reports the failure caption.
+
+## C17 The product is called Cut In
+Added 2026-11-30 (product owner: "the title has to change: this is not a radio, it is more like a content player you can interact with"; she picked the name Cut In). Tagline: "the content player you can interrupt".
+
+- Everything a visitor can read SHALL say `Cut In`: the coach page title and heading are `Cut In Coach`, the storybook page title and heading are `Cut In Storybook`, the dev server's start line says `Cut In`, the README title is `Cut In`.
+- The coach page SHALL show the tagline `The content player you can interrupt.` directly under its heading.
+- Storage keys keep their `radio-coach:` prefix, so packs, notes, settings and review progress saved before the rename are still there. Package names and folder names are not renamed.
+- The `Radio` switch keeps its name: it is one mode of the player (the pack loops, nothing is asked).

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Radio Coach</title>
+<title>Cut In Coach</title>
 <link rel="icon" href="data:,">
 <script type="importmap">{ "imports": { "ts-fsrs": "/node_modules/ts-fsrs/dist/index.mjs", "pdfjs-dist/": "/node_modules/pdfjs-dist/" } }</script>
 <style>
@@ -41,12 +41,14 @@
   #log p { margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); }
   #log p.you { border-left: 3px solid var(--muted); }
   #log p.coach { border-left: 3px solid var(--accent); }
-  .hint { color: var(--muted); font-size: .9rem; }
+  .hint, .tagline { color: var(--muted); font-size: .9rem; }
+  .tagline { margin: 0 0 8px; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Radio Coach</h1>
+  <h1>Cut In Coach</h1>
+  <p class="tagline">The content player you can interrupt.</p>
   <p class="sub">Put your headphones on and do the dishes. Speak any time: it stops, quizzes you, and remembers where you are tomorrow.</p>
   <select id="pack" aria-label="Coaching pack"></select>
   <textarea id="notes" hidden aria-label="Your notes" placeholder="Paste your notes. Lines like 'Term: definition' or 'X is Y.' become quiz questions."></textarea>

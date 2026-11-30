@@ -1,6 +1,8 @@
-# Radio Coach
+# Cut In
 
-An ambient audio skeleton: it **plays** your chosen material like a radio while you cook or clean, and the moment you **speak** it switches into an interactive drill — it quizzes you back, role-plays, and schedules reviews on a forgetting curve, remembering your progress across days. Content is swappable.
+The content player you can interrupt.
+
+An interactive content player, built as a skeleton: it **plays** your chosen material aloud while you cook or clean, and the moment you **speak** it switches into an interactive drill — it quizzes you back, role-plays, and schedules reviews on a forgetting curve, remembering your progress across days. Content is swappable.
 
 Kiroween 2026 · Skeleton Crew. One skeleton, two apps:
 

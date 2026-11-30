@@ -1,4 +1,4 @@
-// Front Worker for the public radio-coach site: static assets + POST /api/coach.
+// Front Worker for the public Cut In site: static assets + POST /api/coach.
 // The upstream token (env.COACH_TOKEN) is only ever sent to COACH_UPSTREAM, never to the client.
 
 const MAX_BODY_BYTES = 10_000;
