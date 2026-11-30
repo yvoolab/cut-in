@@ -17,9 +17,14 @@ export interface SessionStats {
 const MAX_NAMES = 3;
 const NAME_WORDS = 8;
 
-/** Spoken name of a card: the first 8 words of its question. */
+/** Spoken name of a card: the first 8 words of its question, without trailing ? ! . : or spaces (D25). */
 function cardName(card: ReviewItem): string {
-  return card.question.trim().split(/\s+/).slice(0, NAME_WORDS).join(" ");
+  return card.question
+    .trim()
+    .split(/\s+/)
+    .slice(0, NAME_WORDS)
+    .join(" ")
+    .replace(/[?!.:\s]+$/, "");
 }
 
 /** "You answered 5 questions, 3 right. Missed: A, B, and 2 more." */

@@ -289,6 +289,8 @@ function refreshSkip(): void {
 
 // C10: one plain sentence about what is happening and what the learner can do.
 const QUIET_MS = 600;
+/** D25: shown once the coach has said the pack is over. */
+const ENDED_STATUS = 'End of the pack. Say "new session" or tap Start to hear it again.';
 /** Utterances (coach lines and the unlock) that have started and not yet ended. */
 const speakingNow = new Set<SpeechSynthesisUtterance>();
 /** True once the coach has started speaking since the state last became DRILL. */
@@ -310,7 +312,8 @@ function updateStatus(): void {
       : "Coach is speaking. You can interrupt by talking.";
   else if (state === "DRILL" && !spokeSinceDrill) text = "Thinking…";
   else if (quiet && (state === "PLAY" || state === "DRILL")) {
-    if (p === "study")
+    if (controller?.packFinished === true) text = ENDED_STATUS; // D25
+    else if (p === "study")
       text = 'Reading the questions and answers. Tap "Skip to test" or say "test me" when you want to start.';
     else if (p === "ready") text = 'Say "ready" or tap "Start test" to begin the test.';
     else if (source?.awaitingRating === true) text = "Rate yourself: All correct, Almost, With the hint, or Missed.";
@@ -496,6 +499,12 @@ type SRWindow = {
 };
 
 startBtn.addEventListener("click", async () => {
+  // D25: at the end of the pack Start begins a new session, like saying "new session".
+  if (controller?.packFinished === true) {
+    controller.newSession();
+    updateStatus();
+    return;
+  }
   startNote = null;
   const pack = currentPack(true);
   if (pack == null) {

@@ -150,6 +150,13 @@ export interface SkeletonController {
    * Grade: 1 Again · 2 Hard · 3 Good · 4 Easy.
    */
   rateCard(item: ReviewItem, grade: 1 | 2 | 3 | 4): void;
+  /**
+   * True once the coach has said that the pack is over (after "keep going" with nothing left to
+   * quiz or play). Cleared by a new session. Read-only. (D25)
+   */
+  readonly packFinished: boolean;
+  /** Same effect as the learner saying "new session". Only acts while `packFinished`. (D25) */
+  newSession(): void;
   /** Tear down all resources. */
   dispose(): void;
 }

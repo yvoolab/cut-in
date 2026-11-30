@@ -108,6 +108,9 @@ export interface SkeletonOptions {
 /** Maximum number of questions in one "test me" quiz (D4). */
 const QUIZ_MAX_QUESTIONS = 5;
 
+/** D25: said once when the pack is over and the review has been answered. */
+const END_OF_PACK_LINE = 'That is the end of this pack. Say "new session" or tap Start to hear it again.';
+
 interface QuizState {
   /** Explicit cards still to ask, in order. */
   queue: ReviewItem[];
@@ -213,6 +216,10 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
   let pendingSessionPrompt = false;
   /** D8: the content source ran out and the review was already started. */
   let packEnded = false;
+  /** D25: the review of the ended pack was answered (or its window ran out) with "keep going". */
+  let reviewDone = false;
+  /** D25: the end-of-pack line was said; the session is over until a new session. */
+  let packFinished = false;
   /** D10: chunks finished since the last loop; stops an empty source looping forever. */
   let chunksPlayed = 0;
   /** D10: sleep() ran — microphone released, resume() is a no-op. */
@@ -350,7 +357,16 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
         .then(() => saveSession());
       return;
     }
-    if (!sessionReview || packEnded) return;
+    if (!sessionReview) return;
+    if (packEnded) {
+      // D25: the review was answered and nothing is left to quiz or play: say so once.
+      if (reviewDone && !packFinished) {
+        packFinished = true;
+        onTranscript?.("coach", END_OF_PACK_LINE);
+        void speak(END_OF_PACK_LINE).catch(() => undefined);
+      }
+      return;
+    }
     packEnded = true;
     send("review_due");
     void startSessionReview();
@@ -538,10 +554,11 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
   /**
    * D8: continue after the review. Missed cards are quizzed first (max 5);
    * finishTurn() then resumes playback. When the pack has already ended,
-   * resume() finds nothing and the session simply stops.
+   * resume() finds nothing; the content-ended handler then says the end-of-pack line (D25).
    */
   function keepGoing(): void {
     pendingSessionPrompt = false;
+    if (packEnded) reviewDone = true;
     if (stats.missed.size > 0 && promptsOn()) {
       quiz = {
         queue: [...stats.missed.values()].map((c) => ({ id: c.id, question: c.question, answer: c.answer })),
@@ -561,6 +578,8 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
     quiz = null;
     skippedQuizIds.clear();
     packEnded = false;
+    reviewDone = false;
+    packFinished = false;
     send("drill_done");
     try {
       adapter.drill.onResume?.();
@@ -647,10 +666,24 @@ export function createSkeleton(options: SkeletonOptions): SkeletonController {
       rate(item, grade);
     },
 
+    get packFinished(): boolean {
+      return packFinished;
+    },
+
+    newSession(): void {
+      // D25: the Start button in the ended state; same effect as saying "new session".
+      if (!packFinished || slept) return;
+      cancelSpeech?.();
+      turn++; // stale continuations bail out
+      newSession();
+    },
+
     dispose(): void {
       clearReviewTimer();
       quiz = null;
       packEnded = false;
+      reviewDone = false;
+      packFinished = false;
       pendingSessionPrompt = false;
       stats.asked = 0;
       stats.right = 0;

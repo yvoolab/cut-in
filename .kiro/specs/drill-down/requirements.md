@@ -159,3 +159,16 @@ Added 2026-11-11 (product owner approved): the submission needs a working URL ju
 ## D24 Verification
 Unit tests: build script copies the allowed paths only (no `.ts`, no tests, no secrets); front Worker validates bodies, forwards `lang`, never echoes the token, maps upstream errors to 503, returns 429 over the limit; mlat-api sub-cap blocks `/v1/coach` at the cap and leaves `/v1/alt` alone. After deploy, by hand: the page loads over HTTPS, `/api/coach` answers, a wrong method/body is rejected, and the coach works on a phone (real-voice run with the product owner).
 - **Upstream call (found at first deploy, 2026-11-11)**: a Worker cannot fetch another Worker's `workers.dev` URL on the same account (every `/api/coach` call returned 503 in 0.1 s). The front Worker SHALL call mlat-api through a service binding `MLAT` (`[[services]] binding = "MLAT", service = "mlat-api"`), falling back to `COACH_UPSTREAM` only when the binding is absent (local tests).
+
+## D25 Fixes found in a real-voice run on the public site
+Added 2026-11-30. A full session was driven with synthesized learner speech through the real speech recognizer (status-codes pack). Two things were wrong at the end of the pack.
+
+- **Review sentence.** In the session review (D8) the name of a missed card SHALL lose trailing `?`, `!`, `.`, `:` and spaces before it is listed, so the review never reads `Missed: What does status 403 mean?. Keep going, …` but `Missed: What does status 403 mean. Keep going, …`.
+- **The end of the pack is said out loud.** WHEN the pack has ended AND the session review has been answered with "keep going" (or its answer window ran out, D8) AND nothing is left to quiz or to play, THE SYSTEM SHALL say once `That is the end of this pack. Say "new session" or tap Start to hear it again.` with its caption (C9), and then stay silent. Before this fix the session just stopped and the page kept showing `Your turn: answer out loud…`.
+  - WHILE the session is in that ended state, the status line (C10) SHALL read `End of the pack. Say "new session" or tap Start to hear it again.`
+  - WHILE the session is in that ended state, tapping Start SHALL begin a new session exactly like saying "new session" (D8: content from the beginning, review cards kept). Saying "new session" SHALL keep working as before (DD-T35).
+  - Radio mode (the pack loops) is unchanged. The line is said at most once per session; a new session clears it.
+
+## D26 Verification
+- Unit tests: the review sentence with a missed question that ends in `?`; the end-of-pack line is spoken once after "keep going" with nothing missed, and once after the missed cards have been quizzed; not spoken in Radio mode; "new session" and Start both restart from the beginning afterwards.
+- `npm test` and both type checks stay green.

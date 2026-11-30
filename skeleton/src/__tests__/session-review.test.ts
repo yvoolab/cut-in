@@ -1,8 +1,9 @@
 /**
- * session-review.test.ts — DD-T15, DD-T16, DD-T17, DD-T18 (Req D8, D9)
+ * session-review.test.ts — DD-T15, DD-T16, DD-T17, DD-T18 (Req D8, D9), D25/D26
  *
  * buildSessionReview text, the spoken "end session" trigger, the
- * pack-end trigger (content-ended), and keep going / new session / silence.
+ * pack-end trigger (content-ended), keep going / new session / silence,
+ * and the end-of-pack line.
  */
 
 import { describe, it, expect } from "vitest";
@@ -75,6 +76,17 @@ describe("buildSessionReview", () => {
   it("accepts a Map's values()", () => {
     const m = new Map([["A", item("A")]]);
     expect(buildSessionReview({ asked: 1, right: 0, missed: m.values() })).toContain("Missed: A.");
+  });
+
+  it("D25: a missed question ending in ? loses the ? (no '?.')", () => {
+    const text = buildSessionReview({ asked: 1, right: 0, missed: [item("What does status 403 mean?")] });
+    expect(text).toBe("You answered 1 question, 0 right. Missed: What does status 403 mean.");
+  });
+
+  it("D25: trailing ? ! . : and spaces are all stripped from each name", () => {
+    const missed = [item("One?"), item("Two!"), item("Three ."), item("Four:? ")];
+    const text = buildSessionReview({ asked: 4, right: 0, missed });
+    expect(text).toBe("You answered 4 questions, 0 right. Missed: One, Two, Three, and 1 more.");
   });
 });
 
@@ -189,24 +201,33 @@ interface HarnessOptions {
   sessionReview: boolean;
   /** Block every lesson speak forever, so chunks never end by themselves. */
   gateLesson?: boolean;
+  /** Block forever once this many lesson chunks have been spoken (stops a looping pack). */
+  maxLessonSpeaks?: number;
   seed?: ReviewItem[];
   followUpMs?: number;
+  /** Radio mode (D10). Default: off. */
+  radio?: boolean;
 }
 
 function makeHarness(o: HarnessOptions) {
   const bus = new EventTarget();
   const spoken: string[] = [];
+  const captions: string[] = [];
   const states: AppState[] = [];
   const recs: FakeRec[] = [];
   const seeks: unknown[] = [];
   const reviewStorage = makeMemoryStorage();
   for (const s of o.seed ?? []) new ReviewStore(reviewStorage).upsert(s);
   let releaseLesson = () => {};
+  let lessonSpeaks = 0;
 
   const speak: SpeakFn = async (t: string) => {
     spoken.push(t);
     if (o.gateLesson === true && o.chunks.includes(t)) {
       await new Promise<void>((r) => { releaseLesson = r; });
+    }
+    if (o.maxLessonSpeaks !== undefined && o.chunks.includes(t) && ++lessonSpeaks >= o.maxLessonSpeaks) {
+      await new Promise<void>(() => undefined);
     }
   };
   const factory: SpeechRecognitionFactory = () => {
@@ -234,7 +255,9 @@ function makeHarness(o: HarnessOptions) {
     reviewTimeoutMs: 5000,
     followUpMs: o.followUpMs ?? 5000,
     sessionReview: o.sessionReview,
+    radio: () => o.radio === true,
     onStateChange: (s) => { states.push(s); },
+    onTranscript: (who, text) => { if (who === "coach") captions.push(text); },
     lang: "en-US",
   });
 
@@ -246,7 +269,7 @@ function makeHarness(o: HarnessOptions) {
     await flush(20);
   }
 
-  return { bus, spoken, states, recs, seeks, reviewStorage, c, say, release: () => releaseLesson() };
+  return { bus, spoken, captions, states, recs, seeks, reviewStorage, c, say, release: () => releaseLesson() };
 }
 
 function card(n: number): ReviewItem {
@@ -254,9 +277,14 @@ function card(n: number): ReviewItem {
 }
 
 const PROMPT = "Keep going, or start a new session?";
+const END_LINE = 'That is the end of this pack. Say "new session" or tap Start to hear it again.';
 
 function reviewCount(spoken: string[]): number {
   return spoken.filter((s) => s.endsWith(PROMPT)).length;
+}
+
+function endCount(spoken: string[]): number {
+  return spoken.filter((s) => s === END_LINE).length;
 }
 
 // ---------------------------------------------------------------------------
@@ -284,7 +312,7 @@ describe("session review — spoken 'end session'", () => {
     const recsBefore = h.recs.length;
     await h.say("end session");
 
-    expect(h.spoken).toContain(`You answered 5 questions, 3 right. Missed: Q4?, Q5?. ${PROMPT}`);
+    expect(h.spoken).toContain(`You answered 5 questions, 3 right. Missed: Q4, Q5. ${PROMPT}`);
     expect(h.states[h.states.length - 1]).toBe("DRILL");
     // say() opened one recognition for "end session"; the answer window opened one more.
     expect(h.recs.length).toBe(recsBefore + 2);
@@ -384,6 +412,7 @@ describe("session review — pack end (content-ended)", () => {
 
     expect(h.states[h.states.length - 1]).toBe("PLAY");
     expect(reviewCount(h.spoken)).toBe(1);
+    expect(endCount(h.spoken)).toBe(1); // D25: the end line is not repeated either
     h.c.dispose();
   });
 
@@ -444,7 +473,7 @@ describe("session review — keep going / new session / silence", () => {
     await h.say("bad");
     h.release();
     await flush(30);
-    expect(h.spoken).toContain(`You answered 2 questions, 0 right. Missed: Q1?, Q2?. ${PROMPT}`);
+    expect(h.spoken).toContain(`You answered 2 questions, 0 right. Missed: Q1, Q2. ${PROMPT}`);
 
     const reviewIdx = h.spoken.findIndex((s) => s.endsWith(PROMPT));
     await h.say("keep going");
@@ -468,7 +497,7 @@ describe("session review — keep going / new session / silence", () => {
     await h.say("bad");
     await h.say("good");
     await h.say("end session");
-    expect(h.spoken).toContain(`You answered 2 questions, 1 right. Missed: Q1?. ${PROMPT}`);
+    expect(h.spoken).toContain(`You answered 2 questions, 1 right. Missed: Q1. ${PROMPT}`);
     expect(h.spoken.filter((s) => s === "lesson").length).toBe(2);
 
     await h.say("keep going");
@@ -479,6 +508,7 @@ describe("session review — keep going / new session / silence", () => {
     expect(h.states[h.states.length - 1]).toBe("PLAY");
     expect(h.spoken.filter((s) => s === "lesson").length).toBe(3); // interrupted chunk replayed
     expect(reviewCount(h.spoken)).toBe(1);
+    expect(endCount(h.spoken)).toBe(0); // D25: the pack has not ended
     h.c.dispose();
   });
 
@@ -543,19 +573,144 @@ describe("session review — keep going / new session / silence", () => {
     h.c.dispose();
   });
 
-  it("(f) nothing missed + keep at pack end: no quiz, stops", async () => {
+  it("(f) nothing missed + keep at pack end: no quiz, the end line is said once, then silence", async () => {
     const { drill } = makeDrill();
     const h = makeHarness({ drill, chunks: ["a", "b"], sessionReview: true });
     await h.c.start();
     await flush(30);
     const countBefore = h.spoken.length;
+    expect(h.c.packFinished).toBe(false);
 
     await h.say("keep going");
     await flush(20);
 
-    expect(h.spoken.length).toBe(countBefore);
+    expect(h.spoken.slice(countBefore)).toEqual([END_LINE]);
+    expect(h.captions).toContain(END_LINE);
+    expect(h.c.packFinished).toBe(true);
     expect(h.states[h.states.length - 1]).toBe("PLAY");
     expect(reviewCount(h.spoken)).toBe(1);
+    h.c.dispose();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// D25 / D26 — the end of the pack is said out loud
+// ---------------------------------------------------------------------------
+
+describe("end of the pack (D25)", () => {
+  function makeDrill() {
+    const drill: DrillHandler = {
+      async handle(u: string, ctx?: DrillContext): Promise<DrillResult> {
+        if (ctx?.sessionPrompt === true) {
+          return { responseText: "", sessionAction: /new session|start over/.test(u) ? "new" : "keep" };
+        }
+        if (ctx?.review != null) return { responseText: "", grade: u.startsWith("good") ? 3 : 1 };
+        if (u === "test me") return { responseText: "", quizNow: [card(1)] };
+        if (u === "new session") return { responseText: "", sessionAction: "new" };
+        return { responseText: "" };
+      },
+    };
+    return drill;
+  }
+
+  it("is said once after the missed cards have been quizzed", async () => {
+    const h = makeHarness({ drill: makeDrill(), chunks: ["lesson"], sessionReview: true, gateLesson: true });
+    await h.c.start();
+    await h.say("test me");
+    await h.say("bad");
+    h.release();
+    await flush(30);
+    expect(h.spoken).toContain(`You answered 1 question, 0 right. Missed: Q1. ${PROMPT}`);
+    expect(endCount(h.spoken)).toBe(0);
+
+    await h.say("keep going");
+    expect(h.spoken[h.spoken.length - 1]).toBe("Q1?");
+    expect(endCount(h.spoken)).toBe(0); // not before the quiz is over
+    await h.say("good");
+    await flush(20);
+
+    expect(endCount(h.spoken)).toBe(1);
+    expect(h.captions.filter((s) => s === END_LINE)).toHaveLength(1);
+    expect(h.c.packFinished).toBe(true);
+    h.c.dispose();
+  });
+
+  it("is said after the answer window ran out (silence = keep going)", async () => {
+    const h = makeHarness({ drill: makeDrill(), chunks: ["a"], sessionReview: true, followUpMs: 40 });
+    await h.c.start();
+    await flush(30);
+    expect(endCount(h.spoken)).toBe(0);
+
+    await sleep(120);
+    await flush(20);
+
+    expect(endCount(h.spoken)).toBe(1);
+    h.c.dispose();
+  });
+
+  it("is not said in Radio mode (the pack loops)", async () => {
+    // Same technique as radio.test.ts: block the lesson speak forever after N
+    // chunks so the looping pack cannot spin without yielding.
+    const h = makeHarness({
+      drill: makeDrill(),
+      chunks: ["a"],
+      sessionReview: true,
+      radio: true,
+      maxLessonSpeaks: 3,
+    });
+    await h.c.start();
+    await flush(30);
+
+    expect(h.spoken.filter((s) => s === "a")).toHaveLength(3); // it looped, then stopped
+    expect(endCount(h.spoken)).toBe(0);
+    expect(reviewCount(h.spoken)).toBe(0);
+    expect(h.c.packFinished).toBe(false);
+    h.c.dispose();
+  });
+
+  it("saying 'new session' afterwards restarts from the beginning; the line is said again at the next end", async () => {
+    const h = makeHarness({ drill: makeDrill(), chunks: ["a"], sessionReview: true });
+    await h.c.start();
+    await flush(30);
+    await h.say("keep going");
+    await flush(20);
+    expect(endCount(h.spoken)).toBe(1);
+    expect(h.c.packFinished).toBe(true);
+
+    await h.say("new session");
+    await flush(30);
+
+    expect(h.seeks[h.seeks.length - 1]).toBeNull();
+    expect(h.spoken.filter((s) => s === "a")).toHaveLength(2);
+    expect(h.c.packFinished).toBe(false);
+
+    // The second pass ends again: review, keep going, and the line is said once more.
+    expect(reviewCount(h.spoken)).toBe(2);
+    await h.say("keep going");
+    await flush(20);
+    expect(endCount(h.spoken)).toBe(2);
+    h.c.dispose();
+  });
+
+  it("controller.newSession() (the Start button) restarts from the beginning; it does nothing before the end", async () => {
+    const h = makeHarness({ drill: makeDrill(), chunks: ["a"], sessionReview: true });
+    await h.c.start();
+    await flush(30);
+    h.c.newSession(); // pack ended but the end line was not said yet: no effect
+    await flush(10);
+    expect(h.spoken.filter((s) => s === "a")).toHaveLength(1);
+
+    await h.say("keep going");
+    await flush(20);
+    expect(h.c.packFinished).toBe(true);
+
+    h.c.newSession();
+    await flush(30);
+
+    expect(h.seeks[h.seeks.length - 1]).toBeNull();
+    expect(h.spoken.filter((s) => s === "a")).toHaveLength(2);
+    expect(h.c.packFinished).toBe(false);
+    expect(h.states[h.states.length - 1]).not.toBe("IDLE");
     h.c.dispose();
   });
 });
