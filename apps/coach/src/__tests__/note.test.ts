@@ -112,6 +112,51 @@ describe("recapText (DD-T31)", () => {
   });
 });
 
+describe("recapText leaves out leading filler words (D28)", () => {
+  it("reads a question without its leading 'wait'", () => {
+    const n = addQuestion(emptyNote(), "wait what is the difference between 401 and 403");
+    expect(recapText(n)).toBe('Last time you asked about "what is the difference between 401 and 403".');
+  });
+
+  it("strips several filler words, with or without , or .", () => {
+    expect(recapText(addQuestion(emptyNote(), "okay so why"))).toBe('Last time you asked about "why".');
+    expect(recapText(addQuestion(emptyNote(), "Wait. What does 429 mean"))).toBe(
+      'Last time you asked about "What does 429 mean".',
+    );
+    expect(recapText(addQuestion(emptyNote(), "Um, uh, so, how does it work?"))).toBe(
+      'Last time you asked about "how does it work?".',
+    );
+  });
+
+  it("matches at the start only and on whole words", () => {
+    expect(recapText(addQuestion(emptyNote(), "what is a so-called proxy and why"))).toBe(
+      'Last time you asked about "what is a so-called proxy and why".',
+    );
+    expect(recapText(addQuestion(emptyNote(), "sorting, how?"))).toBe('Last time you asked about "sorting, how?".');
+  });
+
+  it("drops an item that is only filler; with nothing else the recap is null", () => {
+    expect(recapText(addQuestion(emptyNote(), "wait"))).toBeNull();
+    expect(recapText(addQuestion(emptyNote(), "okay, so."))).toBeNull();
+  });
+
+  it("an item that is only filler does not use up one of the two slots", () => {
+    let n = emptyNote();
+    for (const q of ["why is that", "what is TCP", "wait"]) n = addQuestion(n, q);
+    expect(recapText(n)).toBe('Last time you asked about "why is that" and "what is TCP".');
+  });
+
+  it("still says what was missed, and the note keeps the full utterance", () => {
+    let n = addQuestion(emptyNote(), "wait what is TCP");
+    n = addMissed(n, "What does 403 mean?");
+    expect(recapText(n)).toBe('Last time you asked about "what is TCP". You missed "What does 403 mean?".');
+    expect(n.asked).toEqual(["wait what is TCP"]);
+    expect(recapText(addMissed(addQuestion(emptyNote(), "wait"), "What is TCP?"))).toBe(
+      'Last time you missed "What is TCP?".',
+    );
+  });
+});
+
 describe("loadNote / saveNote (DD-T32)", () => {
   it("round-trips under the key 'note'", () => {
     const s = memStorage();

@@ -180,3 +180,12 @@ Added 2026-11-30. In a real-voice run the learner cut in with "Wait. What is the
 - The text recorded in the note stays the learner's full utterance as recognized (filler words included), as today.
 - Only the question test changes. Intent matching ("test me", "repeat", "new session", …) is unchanged.
 - Verification: unit tests for `wait what is the difference between 401 and 403`, `okay so why is that`, `Wait. What does 429 mean`, all recorded as asked; `wait` alone and `okay test me` are not recorded as asked. `npm test` and both type checks stay green.
+
+## D28 The recap leaves out the filler word the question started with
+Added 2026-12-01. After D27 the note keeps `wait what is the difference between 401 and 403`, and the next session opens with: Last time you asked about "wait what is the difference between 401 and 403". The "wait" was how the learner cut in, not part of the question, and hearing it read back sounds wrong.
+
+- WHEN THE SYSTEM builds the spoken recap (C15/D15 `recapText`), each asked item SHALL be read without its leading filler words: the same list as D27 (`wait`, `ok`, `okay`, `so`, `um`, `uh`, `hey`, `sorry`, `hmm`, `and`, `but`, each optionally followed by `,` or `.`), matched case-insensitively at the start only.
+- IF nothing is left after removing them, THE SYSTEM SHALL drop that item from the recap.
+- The note itself is unchanged: it still stores the full utterance (D27). Missed items are unchanged. The two-item limit and the sentence shape of the recap are unchanged.
+- One definition of the filler list, shared by D27 and D28 (no second copy of the pattern).
+- Verification: unit tests: asked `["wait what is the difference between 401 and 403"]` gives `Last time you asked about "what is the difference between 401 and 403".`; asked `["okay so why"]` gives `"why"`; asked `["wait"]` with no missed gives null; a recap with missed items still says `You missed …`. `npm test` and both type checks stay green.

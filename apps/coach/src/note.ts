@@ -12,6 +12,13 @@ export const MAX_ASKED = 8;
 export const MAX_MISSED = 5;
 export const MAX_RENDER_CHARS = 400;
 
+/**
+ * D27/D28: leading filler words (each optionally followed by "," or ".") that are not part of the question.
+ * The single definition, used by the question test in drill.ts (D27) and by the spoken recap (D28).
+ * No `g` flag, so it is safe to share.
+ */
+export const LEADING_FILLER = /^(?:(?:wait|ok|okay|so|um|uh|hey|sorry|hmm|and|but)\b[,.]?\s*)+/i;
+
 const cut = (s: string): string => s.trim().slice(0, MAX_ITEM_CHARS);
 
 export function emptyNote(): SessionNote {
@@ -68,9 +75,16 @@ export function renderNote(note: SessionNote): string {
 
 const joinAnd = (items: string[]): string => items.map((s) => `"${s}"`).join(" and ");
 
-/** Spoken recap for the start of the next session; null for an empty note. */
+/**
+ * Spoken recap for the start of the next session; null for an empty note.
+ * D28: asked items are read without their leading filler words; an item that is only filler is left out
+ * (before the two-item limit is applied). The note itself is not changed.
+ */
 export function recapText(note: SessionNote): string | null {
-  const asked = note.asked.slice(-2);
+  const asked = note.asked
+    .map((q) => q.trim().replace(LEADING_FILLER, "").trim())
+    .filter((q) => q.length > 0)
+    .slice(-2);
   const missed = note.missed.slice(-2);
   const parts: string[] = [];
   if (asked.length > 0) parts.push(`Last time you asked about ${joinAnd(asked)}.`);
