@@ -59,10 +59,32 @@ describe("recap segment (DD-T36)", () => {
     expect(src.currentSegment()).toBe(pack.segments[0]);
   });
 
-  it("a numeric seek (resume) skips the recap", async () => {
+  it("a numeric seek (resume) with a note plays the recap, then the resumed segment (D29)", async () => {
     const src = new CoachContentSource(pack, () => RECAP);
     await src.seek({ segmentIndex: 2 });
+    expect(await src.next()).toEqual({ text: RECAP });
+    expect(src.currentSegment()?.facts).toBeUndefined();
     expect(await src.next()).toEqual({ text: pack.segments[1]!.text });
+    expect(src.snapshot()).toEqual({ segmentIndex: 2 });
+  });
+
+  it("a numeric seek (resume) without a note, or with an empty recap, starts at the resumed segment (D29)", async () => {
+    for (const src of [
+      new CoachContentSource(pack),
+      new CoachContentSource(pack, () => null),
+      new CoachContentSource(pack, () => ""),
+    ]) {
+      await src.seek({ segmentIndex: 2 });
+      expect(await src.next()).toEqual({ text: pack.segments[1]!.text });
+    }
+  });
+
+  it("the recap on resume is spoken once, also in Radio mode (D29)", async () => {
+    const src = new CoachContentSource(pack, () => RECAP, () => true);
+    await src.seek({ segmentIndex: 2 });
+    expect(await src.next()).toEqual({ text: RECAP });
+    expect(await src.next()).toEqual({ text: pack.segments[1]!.text });
+    expect(await src.next()).toEqual({ text: pack.segments[2]!.text });
   });
 
   it("seek(null) replays the recap when Radio is off, not when Radio is on", async () => {
@@ -114,7 +136,7 @@ describe("recap wiring (DD-T37)", () => {
     expect(await second.content.next()).toEqual({ text: pack.segments[0]!.text });
   });
 
-  it("a resume with a saved position does not play the recap", async () => {
+  it("a resume with a saved position and a saved note plays the recap, then the resumed segment (D29)", async () => {
     const storage = memStorage();
     const first = wire(storage);
     await first.content.next();
@@ -122,6 +144,7 @@ describe("recap wiring (DD-T37)", () => {
 
     const second = wire(storage);
     await second.content.seek({ segmentIndex: 1 }); // what skeleton.start() does when a snapshot exists
+    expect(await second.content.next()).toEqual({ text: RECAP });
     expect(await second.content.next()).toEqual({ text: pack.segments[0]!.text });
   });
 

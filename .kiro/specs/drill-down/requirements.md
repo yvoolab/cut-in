@@ -189,3 +189,11 @@ Added 2026-12-01. After D27 the note keeps `wait what is the difference between 
 - The note itself is unchanged: it still stores the full utterance (D27). Missed items are unchanged. The two-item limit and the sentence shape of the recap are unchanged.
 - One definition of the filler list, shared by D27 and D28 (no second copy of the pattern).
 - Verification: unit tests: asked `["wait what is the difference between 401 and 403"]` gives `Last time you asked about "what is the difference between 401 and 403".`; asked `["okay so why"]` gives `"why"`; asked `["wait"]` with no missed gives null; a recap with missed items still says `You missed …`. `npm test` and both type checks stay green.
+
+## D29 The recap also plays when yesterday's session resumes where it stopped
+Added 2026-12-01. D15 says the recap plays "when a pack starts (page load or "new session") and a saved note exists". In a real two-day run the first day stopped in the middle of the pack, so the next day Start resumed at the saved segment, and `CoachContentSource.seek` skips the recap on resume ("Resume: no recap, no intro"). The learner never heard "Last time you asked about …", which is the case the recap was made for.
+
+- WHEN `seek` is given a saved position (resume) and the recap getter returns a non-empty text, THE SYSTEM SHALL hand out the recap chunk once, before the resumed segment, then continue exactly where it would have resumed without it.
+- Only the recap is added on resume; the intro is still skipped. A loop in Radio mode (`seek(null)` with Radio on) still does not replay the recap (D15). Resuming with no note (or a note whose recap is empty) behaves as today.
+- The recap chunk on resume is the same pseudo segment as at the start (no facts, not counted as a segment, not quizzed).
+- Verification: unit tests in the content source tests: resume at a saved position with a note → first chunk is the recap text, next chunk is the resumed segment; resume without a note → first chunk is the resumed segment (as today); Radio loop still has no recap. `npm test` and both type checks stay green.

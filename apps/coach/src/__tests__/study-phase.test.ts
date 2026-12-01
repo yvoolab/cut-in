@@ -269,7 +269,7 @@ describe("skipToTest", () => {
 });
 
 describe("snapshot and seek", () => {
-  it("round trip in the study phase: no intro, replays the question", async () => {
+  it("round trip in the study phase: recap first (D29), no intro, then replays the question", async () => {
     const a = new CoachContentSource(pack);
     await take(a, 8); // intro, three readings of Q1, first Q2
     const snap = a.snapshot();
@@ -277,6 +277,7 @@ describe("snapshot and seek", () => {
     const b = new CoachContentSource(pack, () => "Recap.");
     await b.seek(snap);
     expect(b.phase).toBe("study");
+    expect(await b.next()).toEqual({ text: "Recap." });
     expect(await b.next()).toEqual({ text: "Question 2. Q two?", pauseMs: 600 });
   });
 

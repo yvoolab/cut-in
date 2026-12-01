@@ -300,8 +300,8 @@ export class CoachContentSource implements ContentSource {
     this.lastKind = kind;
     this.lastRepeats = kind === "study" ? repeats : null;
     if (typeof i === "number") {
-      // Resume: no recap, no intro.
-      this.recapPending = false;
+      // Resume: recap (D29) but no intro.
+      this.recapPending = this.recap != null;
       const plan = this.plan(kind, repeats);
       this.lastPlanLength = plan.length;
       const n = this.pack.segments.length;
