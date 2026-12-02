@@ -10,12 +10,12 @@ Each part of the project started as a spec. We wrote the requirements (EARS styl
 |---|---|---|---|
 | [`skeleton`](.kiro/specs/skeleton) | hand-written, R1–R6 | Kiro | tasks T1–T14 implemented with Kiro |
 | [`coach`](.kiro/specs/coach) | hand-written, C1–C18 | Kiro (C1–C7); later requirements added to the same spec | swapped OpenAI for Claude, removed a `__repeat__` sentinel, moved to a root workspace |
-| [`storybook`](.kiro/specs/storybook) | hand-written, S1–S7 | Kiro | caught a real gap: after a story branch the skeleton would replay a line from the *old* scene, which led to `DrillResult.contentChanged`; replaced a weak privacy "proof" with an end-to-end test |
+| [`storybook`](.kiro/specs/storybook) | hand-written, S1–S9 | Kiro | S8 lets a parent turn on short AI replies when the child says something no choice matches; S9 keeps long stretches between questions; caught a real gap: after a story branch the skeleton would replay a line from the *old* scene, which led to `DrillResult.contentChanged`; replaced a weak privacy "proof" with an end-to-end test |
 | [`llm-proxy`](.kiro/specs/llm-proxy) | hand-written, P1–P7 | Kiro | server-side proxy so the API key never ships to the browser |
 | [`turn-taking`](.kiro/specs/turn-taking) | hand-written, T1–T5 | Kiro | 5 tasks T-T1–T-T5; two bugs found in real-browser testing (see below) |
 | [`drill-down`](.kiro/specs/drill-down) | hand-written, D1–D29 | Kiro | follow-up questions, "test me", model-chosen next action, session review, listen-only loop with sleep timer, document upload, public URL |
 
-There are 6 specs in total. The test suite has 371 tests (vitest) and strict `tsc` passes.
+There are 6 specs in total. The test suite has 386 tests (vitest) plus 13 for the front Worker, and strict `tsc` passes.
 
 The reviews matter as much as the generation: two of the skeleton's real-browser bugs (the VAD switched off mid-utterance, speech recognition started after the user had finished talking) were invisible to the stub-based tests Kiro wrote first, and were fixed with regression tests.
 
@@ -25,7 +25,8 @@ Most of the code was written by Kiro from the specs; we wrote requirements, revi
 
 - **Day 2 (2026-11-07), first versions of the coach app, the storybook app and a skeleton fix** (commits `38019db`, `8ec0994`, `23d0e0e`, `f238ea7`, `38777b1`, `3a53378`): written by Claude while our Kiro credits were exhausted. Kiro still produced the coach and storybook designs and task lists. From commit `ebd38b0` on, code is by Kiro again.
 - **C15, study then self-test with a four-button self-rating** (commit `48ccd8c`): written by Claude.
-- **The upstream `generate` mode of our LLM Worker** used by C16 lives outside this repo and was written by Claude.
+- **The upstream `generate` and `story` modes of our LLM Worker** (used by C16 and storybook S8) live outside this repo and were written by Claude.
+- **Storybook S9, one fix** (commit `ee5a085`): Claude moved "The end." to the last line of each ending after Kiro lengthened the scenes.
 
 Commits whose code is by Kiro start with `Kiro:` or say "code by Kiro".
 
