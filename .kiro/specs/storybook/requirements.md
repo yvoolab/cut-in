@@ -40,3 +40,13 @@ Added 2026-12-02 (Del): the child can cut in at any moment. A word that matches 
 - Unit tests SHALL cover: off → `fetch` never called; on + a choice matched → no `fetch`, jump as before; on + no match → one `fetch` with mode `story` and the scene context, reply spoken, `contentChanged` not true; failure, non-200 and timeout → gentle line; long reply trimmed to 2 sentences and 240 characters; nothing written to storage (extend the S5 test); Worker accepts `story` and caps the utterance at 200. Existing tests keep passing.
 
 S5 amendment: "The app SHALL make no network calls of its own" now reads "… unless a parent turned on S8 improvisation".
+
+## S9 Story rhythm: long stretches between questions
+Added 2026-12-02 (Del): "once the child has answered, keep telling the story for a good while; don't ask again right after the fox enters the forest; don't break the story's rhythm."
+
+- After a choice is taken, the next scene SHALL tell a long stretch before any new question: every scene SHALL have at least 5 lines (about 30 s or more when spoken), with something happening in them (a sound, a small surprise, a feeling), not just set-up for the next question.
+- Questions SHALL be rare: on any path through a story the child SHALL be asked at most 2 questions. Ending scenes SHALL have at least 5 lines too, so the story lands gently.
+- `apps/storybook/src/stories.ts`: rewrite the lines of every scene of "The Fox with the Paper Lantern" to meet this. Keep the same scene ids, prompts, choices, labels and keywords, and keep the existing opening and forest lines as the first lines of their scenes (the demo video and tests quote them); add new lines after them.
+- S8 replies SHALL NOT end with a question: `cleanReply` SHALL drop every sentence that ends with "?" before applying the 2-sentence and 240-character limits; if nothing is left it returns "" (the gentle line is spoken instead). After the reply the story simply continues.
+- Steering: update `.kiro/steering/storybook.md` so it matches S8 and S9 (offline by default; network only when a parent turns on improvisation; the utterance is still never stored; long stretches between questions).
+- Unit tests SHALL cover: every scene of every sample story has at least 5 lines; no path from start to an end asks more than 2 questions; `cleanReply` drops question sentences and returns "" when the reply is only questions; a cleaned reply never ends with "?". Existing tests keep passing (update quoted story text only where a test quotes a line that S9 moved).

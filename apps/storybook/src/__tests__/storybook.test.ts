@@ -57,7 +57,8 @@ describe("content source (S2, S4)", () => {
     const again = new StoryContentSource(story);
     await again.seek(JSON.parse(JSON.stringify(src.snapshot())));
     expect(await again.next()).toEqual({ text: story.scenes["owl"]!.lines[1] });
-    await again.next();
+    // S9: the ending has more than 3 lines; read the rest of the scene, then it stops.
+    for (const l of story.scenes["owl"]!.lines.slice(2)) expect(await again.next()).toEqual({ text: l });
     expect(await again.next()).toBeNull();
     await again.seek({ scene: "not-a-scene", line: 3 });
     expect(again.snapshot()).toEqual({ scene: story.start, line: 0 });
@@ -218,6 +219,75 @@ describe("improvise (S8)", () => {
     expect(cleanReply(" \n ")).toBe("");
     expect(cleanReply(undefined)).toBe("");
     expect(cleanReply(42)).toBe("");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// S9: story rhythm. Long stretches between questions; replies never ask.
+// ---------------------------------------------------------------------------
+
+describe("story rhythm (S9)", () => {
+  it("every scene of every sample story has at least 5 lines", () => {
+    for (const s of SAMPLE_STORIES) {
+      for (const [id, scene] of Object.entries(s.scenes)) {
+        expect(scene.lines.length, `${s.id}/${id}`).toBeGreaterThanOrEqual(5);
+      }
+    }
+  });
+
+  it("no path from start to an ending asks more than 2 questions", () => {
+    for (const s of SAMPLE_STORIES) {
+      let paths = 0;
+      const walk = (id: string, asked: number, seen: string[]): void => {
+        const scene = s.scenes[id]!;
+        const choices = scene.choices ?? [];
+        // A scene with choices asks its prompt once; the first choice is the default if nobody answers.
+        const total = asked + (choices.length > 0 ? 1 : 0);
+        expect(total, `${s.id}: ${[...seen, id].join(" > ")}`).toBeLessThanOrEqual(2);
+        if (choices.length === 0) { paths++; return; }
+        for (const c of choices) {
+          expect(seen.includes(c.next), `${s.id}: loop at ${c.next}`).toBe(false);
+          walk(c.next, total, [...seen, id]);
+        }
+      };
+      walk(s.start, 0, []);
+      expect(paths).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it("keeps the opening lines first and the meadow's lead-in line last", () => {
+    const meadow = story.scenes["meadow"]!;
+    expect(meadow.lines[0]).toBe("Once upon a time, a little fox named Pip found a paper lantern in the tall grass.");
+    expect(meadow.lines[1]).toBe("The lantern glowed orange, and it whispered: I want to go home, but I forgot the way.");
+    expect(meadow.lines[meadow.lines.length - 1]).toBe(
+      "Pip looked around. On one side was a dark, deep forest. On the other side was a sparkly river.",
+    );
+    expect(story.scenes["forest"]!.lines[0]).toBe("Pip tiptoed into the forest. Crunch, crunch went the leaves.");
+  });
+
+  it("cleanReply drops question sentences before the limits", () => {
+    expect(cleanReply("Oh! Really? What a day. Nice.")).toBe("Oh! What a day.");
+    expect(cleanReply("Do you like it? I do. It is fun. So fun.")).toBe("I do. It is fun.");
+    expect(cleanReply("What a lovely idea! Shall we see?")).toBe("What a lovely idea!");
+    expect(cleanReply('She said "who is there?" Then she smiled.')).toBe("Then she smiled.");
+  });
+
+  it("cleanReply returns '' when only questions are left, and never ends with '?'", () => {
+    expect(cleanReply("Who is there?")).toBe("");
+    expect(cleanReply("Who? What? Why?")).toBe("");
+    expect(cleanReply("Really?!")).not.toMatch(/\?$/);
+    for (const raw of ["Hi? Ok.", "Hi there. What now?", "A? B? C. D? E.", "What?? Yes!", `${"Is it? ".repeat(60)}Fine.`]) {
+      expect(cleanReply(raw)).not.toMatch(/\?["')]*$/);
+    }
+  });
+
+  it("a reply that is only questions falls back to the gentle line", async () => {
+    const { post, calls } = stubPost(ok("Who is that? Where did it go?"));
+    const d = new StoryDrillHandler(new StoryContentSource(story), post, () => true);
+    const r = await d.handle("banana");
+    expect(calls).toHaveLength(1);
+    expect(GENTLE_LINES).toContain(r.responseText);
+    expect(r.contentChanged).toBeUndefined();
   });
 });
 

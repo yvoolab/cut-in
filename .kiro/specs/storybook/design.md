@@ -168,8 +168,37 @@ Parent panel gets a checkbox `#improvise` "Let the story answer in its own words
 | Utterance never stored | handler keeps nothing; `snapshot()` unchanged; no review items | end-to-end run with improvisation on: only `skeleton:session` is written, no value holds the marker word or the reply |
 | Source scan | The scan regex looks for `fetch(`; drill.ts calls the injected `post` | existing scan test still passes and now guards against a direct `fetch(` |
 
-The storybook steering file says "no network calls from app code". S8 is a deliberate, parent-gated exception; that wording should be updated to match when the steering is next edited.
+The storybook steering file said "no network calls from app code". S8 is a deliberate, parent-gated exception; the steering was updated to match in S9 (S-T17).
 
 ### Tests (S8)
 
 In `storybook.test.ts`: off → no call; on + match → no call and jump; on + no match → one call with mode `story` and scene context, reply spoken, `contentChanged` not true; error / non-200 / empty / bad body / 8 s timeout (fake timers) → gentle line; long reply trimmed (2 sentences, ≤240); `cleanReply` rules; storage test extended. In `deploy/src/index.test.mjs`: mode `story` accepted, utterance cut to 200.
+
+## S9 — Story rhythm: long stretches between questions
+
+Data and one text filter change; no new modules, no skeleton or deploy change.
+
+### Story data (`stories.ts`)
+
+- Every scene has at least 5 lines, endings included. Scene ids, prompts, choices, labels and keywords are unchanged.
+- The existing lines stay first in their scenes (the demo video and tests quote them); new lines come after. Exception: in `meadow` the line "Pip looked around. On one side was a dark, deep forest. On the other side was a sparkly river." stays last, because it leads into the question. The new meadow lines sit between the lantern's whisper and that line.
+- The three original lines of each ending scene already finish with "The end." and are kept as written. The added lines after them are a quiet wind-down (goodnights, a lullaby), with no new plot and no question.
+- New lines are warm, short, plain English for ages 4 to 8, with a sound, a small surprise or a feeling in each stretch. Nothing scary.
+- Question budget: the graph is meadow → (forest | river) → ending, so every path asks exactly 2 questions (meadow prompt, then the forest or river prompt). The limit is 2 per path; a test walks every path.
+
+### `cleanReply` order
+
+1. Strip tags, links, control and markdown characters; collapse whitespace (unchanged).
+2. Split into sentences and drop every one that ends with `?` (a closing quote or bracket after the `?` still counts as ending with it).
+3. Keep the first 2 remaining sentences, then apply the 240-character cut (unchanged).
+4. Return `""` when nothing remains. The drill handler already treats `""` as a failure and speaks the gentle line.
+
+Because questions are dropped before the sentence limit, "Oh! Really? What a day. Nice." becomes "Oh! What a day.". A reply without a final `?` is never changed by this step.
+
+### Tests (S9)
+
+In `storybook.test.ts`: every scene of every sample story has at least 5 lines; a walk over all paths from start to an ending counts at most 2 prompts; the meadow keeps its first two lines and ends with the "Pip looked around" line; `cleanReply` drops question sentences before the limits, returns `""` for question-only replies, and never returns text ending with `?`; a handler test checks that a question-only reply falls back to the gentle line. The existing "stops after an ending" test read exactly 2 owl lines before the end; it now reads the rest of the scene until `next()` returns `null`.
+
+### Steering (S-T17)
+
+`.kiro/steering/storybook.md` now says: offline by default, network only through the parent-gated S8 call, utterance never stored, replies cleaned and never a question, and long stretches between questions (at least 5 lines per scene, at most 2 questions per path).

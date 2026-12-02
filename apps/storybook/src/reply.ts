@@ -1,5 +1,6 @@
-/** Cleans an improvised reply before it is spoken to a child (S8):
- *  plain text, at most 2 sentences, at most 240 characters. Returns "" when nothing usable is left. */
+/** Cleans an improvised reply before it is spoken to a child (S8, S9):
+ *  plain text, no questions, at most 2 sentences, at most 240 characters.
+ *  Returns "" when nothing usable is left. */
 
 export const MAX_REPLY_SENTENCES = 2;
 export const MAX_REPLY_CHARS = 240;
@@ -17,7 +18,10 @@ export function cleanReply(raw: unknown): string {
   if (plain === "") return "";
 
   const sentences = plain.match(/[^.!?]+(?:[.!?]+["')]*|$)/g) ?? [];
-  let out = sentences.slice(0, MAX_REPLY_SENTENCES).map((s) => s.trim()).filter(Boolean).join(" ");
+  // S9: the story continues after a reply, so a reply never asks anything.
+  const statements = sentences.map((s) => s.trim()).filter((s) => s !== "" && !/\?["')]*$/.test(s));
+  let out = statements.slice(0, MAX_REPLY_SENTENCES).join(" ");
+  if (out === "") return "";
 
   if (out.length > MAX_REPLY_CHARS) {
     // Leave room for a closing full stop, and cut at a word boundary where possible.

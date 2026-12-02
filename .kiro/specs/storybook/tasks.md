@@ -87,5 +87,18 @@ _Req: S8_
 **S-T16** — Tests. In `src/__tests__/storybook.test.ts`: off → no call; on + match → no call and jump; on + no match → one call (mode `story`, scene context), reply spoken, `contentChanged` not true; error, non-200, empty reply, timeout → gentle line; long reply trimmed; `cleanReply` rules; end-to-end run with improvisation on writes only `skeleton:session` and no utterance text. In `deploy/src/index.test.mjs`: `story` accepted, utterance cut to 200. All existing tests keep passing.
 _Req: S5, S8_
 
-**S-T17** — Update the storybook steering line "no network calls from app code" to mention the S8 opt-in exception (not done here: steering was not in scope of this change).
-_Req: S5, S8_
+**S-T17** — ✅ Done (with S9). Update the storybook steering line "no network calls from app code" to mention the S8 opt-in exception. Done in `.kiro/steering/storybook.md`: offline by default, network only when a parent turns on improvisation, utterance never stored, replies never a question, long stretches between questions.
+_Req: S5, S8, S9_
+
+---
+
+## Story rhythm
+
+**S-T18** — Rewrite the scene lines in `apps/storybook/src/stories.ts`: at least 5 lines per scene (endings too), warm and simple for ages 4 to 8, something happening in each stretch, nothing scary. Keep scene ids, prompts, choices, labels and keywords. Existing lines stay first in their scenes; new lines follow. In `meadow`, "Pip looked around. On one side was a dark, deep forest. On the other side was a sparkly river." stays last.
+_Req: S9_
+
+**S-T19** — Change `cleanReply` in `src/reply.ts`: drop every sentence ending with `?` before the 2-sentence and 240-character limits; return `""` when nothing is left.
+_Req: S8, S9_
+
+**S-T20** — Tests in `src/__tests__/storybook.test.ts`: every scene has ≥ 5 lines; no path from start to an ending asks more than 2 questions; meadow still starts with its two opening lines and ends with the "Pip looked around" line; `cleanReply` drops question sentences, returns `""` for question-only text, never returns text ending with `?`; a question-only reply falls back to the gentle line. Adjust the "stops after an ending" test to read the rest of the scene before expecting `null`. All other tests keep passing.
+_Req: S9_
