@@ -15,7 +15,7 @@ Each part of the project started as a spec. We wrote the requirements (EARS styl
 | [`turn-taking`](.kiro/specs/turn-taking) | hand-written, T1–T5 | Kiro | 5 tasks T-T1–T-T5; two bugs found in real-browser testing (see below) |
 | [`drill-down`](.kiro/specs/drill-down) | hand-written, D1–D29 | Kiro | follow-up questions, "test me", model-chosen next action, session review, listen-only loop with sleep timer, document upload, public URL |
 
-There are 6 specs in total. The test suite has 386 tests (vitest) plus 13 for the front Worker, and strict `tsc` passes.
+There are 6 specs in total. The test suite has 393 tests (vitest) plus 13 for the front Worker, and strict `tsc` passes.
 
 The reviews matter as much as the generation: two of the skeleton's real-browser bugs (the VAD switched off mid-utterance, speech recognition started after the user had finished talking) were invisible to the stub-based tests Kiro wrote first, and were fixed with regression tests.
 
