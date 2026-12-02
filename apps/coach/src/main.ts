@@ -9,6 +9,7 @@ import {
   type SkeletonController,
 } from "../../../skeleton/src/index.js";
 import { SAMPLE_PACKS, type Pack } from "./packs.js";
+import { choosePack } from "./choosepack.js";
 import { parseNotes, parseQuestionsWithNote, type PracticeLang } from "./notes.js";
 import { CoachContentSource, type CoachPhase } from "./content.js";
 import { CoachDrillHandler } from "./drill.js";
@@ -197,17 +198,13 @@ function syncPackInputs(): void {
 
 // Pack choice, remembered per browser. A valid ?pack=<id> wins over the stored value and is stored too.
 const PACK_KEY = "radio-coach:pack";
-const isPackOption = (v: string | null): v is string => v != null && Array.from(packSel.options).some((o) => o.value === v);
+const packIds = Array.from(packSel.options).map((o) => o.value);
 const queryPack = new URLSearchParams(location.search).get("pack");
 const storedPack = localStorage.getItem(PACK_KEY);
-if (isPackOption(queryPack)) {
-  packSel.value = queryPack;
-  localStorage.setItem(PACK_KEY, queryPack);
-  syncPackInputs();
-} else if (isPackOption(storedPack)) {
-  packSel.value = storedPack;
-  syncPackInputs();
-}
+// C19: with no valid query and no valid stored value the interview pack is selected (see choosepack.ts).
+packSel.value = choosePack(queryPack, storedPack, packIds);
+if (queryPack != null && packIds.includes(queryPack)) localStorage.setItem(PACK_KEY, queryPack);
+syncPackInputs();
 packSel.addEventListener("change", () => {
   syncPackInputs();
   localStorage.setItem(PACK_KEY, packSel.value);

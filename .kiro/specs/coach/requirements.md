@@ -111,3 +111,9 @@ Added 2026-11-30 (product owner asked whether "Radio" was ambiguous now that the
 - The switch on the coach page SHALL read `Listen only: loop the pack, no questions`.
 - The hint paragraph SHALL say `In Listen only mode` where it said `In Radio mode`; the rest of that sentence is unchanged.
 - Nothing else is renamed: the checkbox id `radio`, the `radio.ts` module, code identifiers, comments, storage keys and test names stay as they are, so saved settings still apply.
+
+## C19 The interview pack is the default
+Added 2026-12-02 (product owner): "选那个材料的时候……你现在默认的是那个扣的，我要你把那个默认改成那个面试的材料".
+
+- WHEN no valid `?pack=` is given and no valid pack is stored in the browser, the pack menu SHALL select "Interview: AI engineer" (`ai-engineer`). A stored choice or `?pack=` still wins, as before.
+- The order of the menu stays as it is. Unit test: with empty storage and no query the selected pack is `ai-engineer`; a stored `http-status` (or whatever id the HTTP pack has) still wins.

@@ -91,3 +91,10 @@ _Req: C3, C4, C5_
 
 - [x] **C-T15** — Rename the Radio switch label in `apps/coach/index.html` to `Listen only: loop the pack, no questions` and say `In Listen only mode` in the hint paragraph. Checkbox id `radio`, `radio.ts`, identifiers, storage keys and tests stay as they are.
 _Req: C18_
+
+---
+
+## Default pack
+
+- [x] **C-T16** — Add `src/choosepack.ts` exporting `DEFAULT_PACK_ID = "ai-engineer"` and the pure `choosePack(queryValue, storedValue, optionIds)`: valid query, then valid stored value, then the default (first option if the default is absent). `main.ts` calls it for the initial pack selection; a valid `?pack=` is still stored. Test in `src/__tests__/choosepack.test.ts`: empty storage and no query gives `ai-engineer`; a stored `http-status` wins; a valid query wins; invalid values fall back. The menu order is unchanged.
+_Req: C19_
