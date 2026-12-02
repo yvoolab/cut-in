@@ -160,6 +160,19 @@ function sleep(ms: number): Promise<void> {
   return new Promise<void>((r) => setTimeout(r, ms));
 }
 
+/**
+ * Poll `cond` every 5 ms until it is true. Throws with `message` if it is still
+ * false after `timeoutMs`. Use instead of a fixed sleep when the expected event
+ * depends on a real-time timer, so a loaded machine only makes the test slower.
+ */
+async function waitUntil(cond: () => boolean, message: string, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!cond()) {
+    if (Date.now() >= deadline) throw new Error(`Timed out after ${timeoutMs} ms: ${message}`);
+    await sleep(5);
+  }
+}
+
 interface FakeRec extends ISpeechRecognition {
   resolve(transcript: string): void;
   started: boolean;
@@ -636,16 +649,27 @@ describe("end of the pack (D25)", () => {
   });
 
   it("is said after the answer window ran out (silence = keep going)", async () => {
-    const h = makeHarness({ drill: makeDrill(), chunks: ["a"], sessionReview: true, followUpMs: 40 });
+    // 400 ms is long enough that the window cannot close during flush(30) on a
+    // loaded machine, so the "0 before the window" check below is stable.
+    const h = makeHarness({ drill: makeDrill(), chunks: ["a"], sessionReview: true, followUpMs: 400 });
     await h.c.start();
     await flush(30);
     expect(endCount(h.spoken)).toBe(0);
 
-    await sleep(120);
-    await flush(20);
+    // The 400 ms answer window closes in real time; wait for its effect instead
+    // of a fixed sleep, which is too short on a loaded machine.
+    try {
+      await waitUntil(
+        () => endCount(h.spoken) === 1,
+        "the end-of-pack line was not said after the answer window ran out",
+        3000,
+      );
+    } finally {
+      // Dispose even when the wait fails, so no timer outlives the test.
+      h.c.dispose();
+    }
 
     expect(endCount(h.spoken)).toBe(1);
-    h.c.dispose();
   });
 
   it("is not said in Radio mode (the pack loops)", async () => {
