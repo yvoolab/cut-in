@@ -28,6 +28,8 @@
   #gate, #parent-panel { margin-top: 12px; }
   input, select { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); }
   input { width: 6em; }
+  input[type="checkbox"] { width: auto; margin-right: 6px; }
+  .note { color: var(--muted); margin: 4px 0 12px; }
 </style>
 </head>
 <body>
@@ -53,7 +55,9 @@
     <div id="parent-panel" hidden>
       <label>Story <select id="story" aria-label="Story"></select></label>
       <button id="over">Start over</button>
-      <p>Nothing your child says is saved: speech is turned into text by the browser, used once to pick the next scene, then thrown away. Only the story position is kept on this device.</p>
+      <p><label><input type="checkbox" id="improvise">Let the story answer in its own words</label></p>
+      <p class="note" id="improvise-note">Uses an AI model: what your child says is sent to it and is not stored.</p>
+      <p>The story works offline. Unless a parent turns on the option above, nothing leaves this device. Nothing your child says is saved: speech is turned into text by the browser, used once to pick the next scene (or, if the option is on, to get a short reply), then thrown away. Only the story position, and whether the option is on, are kept on this device.</p>
     </div>
   </div>
 </main>

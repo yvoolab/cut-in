@@ -2,9 +2,12 @@
 // The upstream token (env.COACH_TOKEN) is only ever sent to COACH_UPSTREAM, never to the client.
 
 const MAX_BODY_BYTES = 10_000;
-const MODES = ["feedback", "question", "agent", "generate"];
+const MODES = ["feedback", "question", "agent", "generate", "story"];
 const UPSTREAM_TIMEOUT_MS = 10_000;
 const GENERATE_TIMEOUT_MS = 40_000;
+/** Utterance cap per mode; anything else gets the default. */
+const UTTERANCE_CAPS = { generate: 120, story: 200 };
+const DEFAULT_UTTERANCE_CAP = 2000;
 
 const normLang = (v) => (v === "fr" ? "fr" : "en");
 const empty = (status, headers) => new Response(null, { status, headers });
@@ -22,7 +25,7 @@ async function readBody(request) {
   if (body == null || typeof body !== "object") return null;
   const { mode, utterance, context } = body;
   if (!MODES.includes(mode) || typeof utterance !== "string" || typeof context !== "string") return null;
-  return { mode, utterance: utterance.slice(0, mode === "generate" ? 120 : 2000), context: context.slice(0, 2000), lang: normLang(body.lang) };
+  return { mode, utterance: utterance.slice(0, UTTERANCE_CAPS[mode] ?? DEFAULT_UTTERANCE_CAP), context: context.slice(0, 2000), lang: normLang(body.lang) };
 }
 
 async function handleCoach(request, env) {

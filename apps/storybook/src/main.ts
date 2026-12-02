@@ -23,10 +23,26 @@ const gateA = $<HTMLInputElement>("gate-a");
 const parentPanel = $("parent-panel");
 const storySel = $<HTMLSelectElement>("story");
 const overBtn = $<HTMLButtonElement>("over");
+const improviseBox = $<HTMLInputElement>("improvise");
 const stateEl = $("state");
 const said = $("said");
 
 for (const s of SAMPLE_STORIES) storySel.add(new Option(s.title, s.id));
+
+// ---- Improvisation opt-in (S8): the only thing kept is this boolean ----
+const IMPROVISE_KEY = "radio-coach:story-improvise";
+try {
+  improviseBox.checked = localStorage.getItem(IMPROVISE_KEY) === "1";
+} catch {
+  improviseBox.checked = false;
+}
+improviseBox.addEventListener("change", () => {
+  try {
+    localStorage.setItem(IMPROVISE_KEY, improviseBox.checked ? "1" : "0");
+  } catch {
+    /* storage unavailable: the checkbox still works for this page */
+  }
+});
 
 // ---- Parent mode (memory only, locks again on Start) ----
 let answer = 0;
@@ -107,7 +123,7 @@ startBtn.addEventListener("click", async () => {
   const content = new StoryContentSource(story);
   const storage = prefixed(storageKey());
   controller = createSkeleton({
-    adapter: { content, drill: new StoryDrillHandler(content) },
+    adapter: { content, drill: new StoryDrillHandler(content, window.fetch.bind(window), () => improviseBox.checked) },
     audioContext: ctx as unknown as IAudioContext,
     audioDestination: ctx.destination,
     vadAudioContext: ctx as unknown as IVADAudioContext,

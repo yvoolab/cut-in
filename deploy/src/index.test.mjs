@@ -105,6 +105,24 @@ test("generate mode is accepted, topic cut to 120 chars, upstream JSON passed th
   assert.deepEqual(JSON.parse(seen[0].init.body), { mode: "generate", utterance: "x".repeat(120), context: "", lang: "en" });
 });
 
+test("story mode is accepted, utterance cut to 200 chars, reply passed through (S8)", async () => {
+  const { env } = makeEnv();
+  const seen = stubFetch(() => new Response(JSON.stringify({ text: "What a clever idea!" }), { status: 200 }));
+  const res = await handle(post({ mode: "story", utterance: "y".repeat(500), context: "The Lost Lantern", lang: "en" }), env);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { text: "What a clever idea!" });
+  assert.equal(seen.length, 1);
+  assert.deepEqual(JSON.parse(seen[0].init.body), { mode: "story", utterance: "y".repeat(200), context: "The Lost Lantern", lang: "en" });
+
+  // Exactly 200 characters are kept whole; other modes keep their own caps.
+  const at = stubFetch(() => new Response("{}", { status: 200 }));
+  await handle(post({ mode: "story", utterance: "z".repeat(200), context: "", lang: "en" }), env);
+  assert.equal(JSON.parse(at[0].init.body).utterance.length, 200);
+  const fb = stubFetch(() => new Response("{}", { status: 200 }));
+  await handle(post({ ...good, utterance: "y".repeat(500) }), env);
+  assert.equal(JSON.parse(fb[0].init.body).utterance.length, 500);
+});
+
 test("rejects invalid bodies with 400 and no upstream call", async () => {
   const { env } = makeEnv();
   const seen = stubFetch(() => new Response("{}", { status: 200 }));

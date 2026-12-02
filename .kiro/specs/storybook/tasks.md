@@ -67,3 +67,25 @@ _Req: S4, S5, S6_
 
 **S-T11** — Write `src/__tests__/drill.integration.test.ts`: seed a two-scene story; verify the full loop — lines play, prompt fires, child speaks a keyword, scene jumps, "again" restarts, `reviewItems` stays empty throughout.
 _Req: S1, S2, S3, S5_
+
+---
+
+## Improvise (parent opt-in)
+
+**S-T12** — Write `src/reply.ts`: exported `cleanReply(raw: unknown): string` (plain text, at most 2 sentences, at most 240 characters, `""` when nothing usable).
+_Req: S8_
+
+**S-T13** — Extend `src/drill.ts`: `StoryDrillHandler(source, post?, improviseEnabled = () => false)` with an exported `FetchLike` type. After "again" and choice matching, when enabled, POST `{ mode: "story", utterance, context, lang: "en" }` to `/api/coach` (context = title + current scene lines + prompt, ≤ 2000 chars), 8 s timeout via `AbortController` + `setTimeout`, return `{ responseText: cleanReply(text) }` without `contentChanged`. Any failure falls back to the gentle line.
+_Req: S8_
+
+**S-T14** — Parent panel: add the `#improvise` checkbox, its note and the updated privacy paragraph to `apps/storybook/index.html`. In `src/main.ts` load/save only the boolean under `radio-coach:story-improvise` and pass `window.fetch.bind(window)` and `() => improviseBox.checked` to the handler.
+_Req: S5, S8_
+
+**S-T15** — Front Worker `deploy/src/index.js`: add mode `story`; cap its utterance at 200 characters.
+_Req: S8_
+
+**S-T16** — Tests. In `src/__tests__/storybook.test.ts`: off → no call; on + match → no call and jump; on + no match → one call (mode `story`, scene context), reply spoken, `contentChanged` not true; error, non-200, empty reply, timeout → gentle line; long reply trimmed; `cleanReply` rules; end-to-end run with improvisation on writes only `skeleton:session` and no utterance text. In `deploy/src/index.test.mjs`: `story` accepted, utterance cut to 200. All existing tests keep passing.
+_Req: S5, S8_
+
+**S-T17** — Update the storybook steering line "no network calls from app code" to mention the S8 opt-in exception (not done here: steering was not in scope of this change).
+_Req: S5, S8_

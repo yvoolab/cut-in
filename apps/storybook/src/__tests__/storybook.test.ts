@@ -1,10 +1,11 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { createSkeleton, type ISpeechRecognition } from "../../../../skeleton/src/index.js";
 import { validateStory, type Story } from "../story.js";
 import { SAMPLE_STORIES } from "../stories.js";
 import { matchChoice, stem } from "../match.js";
 import { StoryContentSource, PROMPT_PAUSE_MS } from "../content.js";
-import { StoryDrillHandler } from "../drill.js";
+import { StoryDrillHandler, IMPROVISE_TIMEOUT_MS, type FetchLike } from "../drill.js";
+import { cleanReply } from "../reply.js";
 
 const story = SAMPLE_STORIES[0]!;
 
@@ -79,6 +80,144 @@ describe("drill (S3, S5)", () => {
     expect(again.contentChanged).toBe(true);
     expect(src.snapshot()).toEqual({ scene: "river", line: 0 });
     for (const r of [miss, hit, again]) expect(r.reviewItems).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// S8: improvisation (parent opt-in). The call is injected, so no real network.
+// ---------------------------------------------------------------------------
+
+const GENTLE_LINES = ["Hmm, let's listen and see!", "Ooh, I wonder. Let's keep going!", "What a good idea. Let's see what happens!"];
+
+type Call = { input: string; init: Parameters<FetchLike>[1] };
+function stubPost(respond: (call: Call) => ReturnType<FetchLike>): { post: FetchLike; calls: Call[] } {
+  const calls: Call[] = [];
+  const post: FetchLike = (input, init) => {
+    calls.push({ input, init });
+    return respond({ input, init });
+  };
+  return { post, calls };
+}
+const ok = (text: unknown) => async () => ({ status: 200, json: async () => ({ text }) });
+
+describe("improvise (S8)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("off: a miss never calls the network, even when a fetch is wired", async () => {
+    const { post, calls } = stubPost(ok("should not be used"));
+    const src = new StoryContentSource(story);
+    const d = new StoryDrillHandler(src, post, () => false);
+    const r = await d.handle("banana");
+    expect(calls).toHaveLength(0);
+    expect(GENTLE_LINES).toContain(r.responseText);
+    expect(r.contentChanged).toBeUndefined();
+  });
+
+  it("on + a choice matched: no call, jumps as before", async () => {
+    const { post, calls } = stubPost(ok("should not be used"));
+    const src = new StoryContentSource(story);
+    const d = new StoryDrillHandler(src, post, () => true);
+    const hit = await d.handle("let's go to the river");
+    expect(hit).toEqual({ responseText: "Ooh, the river!", contentChanged: true });
+    expect(src.snapshot()).toEqual({ scene: "river", line: 0 });
+    const again = await d.handle("again");
+    expect(again.contentChanged).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("on + no match: one call in mode story with the scene context; the reply is spoken and the story is not moved", async () => {
+    const { post, calls } = stubPost(ok("What a funny idea! Let's see what the owl says."));
+    const src = new StoryContentSource(story);
+    await src.next();
+    const before = src.snapshot();
+    const d = new StoryDrillHandler(src, post, () => true);
+    const r = await d.handle("a purple banana");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.input).toBe("/api/coach");
+    expect(calls[0]!.init.method).toBe("POST");
+    const body = JSON.parse(calls[0]!.init.body) as { mode: string; utterance: string; context: string; lang: string };
+    expect(Object.keys(body).sort()).toEqual(["context", "lang", "mode", "utterance"]);
+    expect(body.mode).toBe("story");
+    expect(body.lang).toBe("en");
+    expect(body.utterance).toBe("a purple banana");
+    const meadow = story.scenes["meadow"]!;
+    expect(body.context).toContain(story.title);
+    expect(body.context).toContain(meadow.lines[0]!);
+    expect(body.context).toContain(meadow.prompt!);
+    expect(body.context.length).toBeLessThanOrEqual(2000);
+    expect(r.responseText).toBe("What a funny idea! Let's see what the owl says.");
+    expect(r.contentChanged).not.toBe(true);
+    expect(r.reviewItems).toBeUndefined();
+    expect(src.snapshot()).toEqual(before);
+  });
+
+  it("caps the context at 2000 characters", async () => {
+    const long: Story = { id: "l", title: "Long", start: "a", scenes: { a: { lines: ["word ".repeat(1000)], end: true } } };
+    const { post, calls } = stubPost(ok("Nice!"));
+    const d = new StoryDrillHandler(new StoryContentSource(long), post, () => true);
+    await d.handle("hello there");
+    expect(JSON.parse(calls[0]!.init.body).context.length).toBe(2000);
+  });
+
+  it("network error, non-200, empty reply and bad body fall back to the gentle line", async () => {
+    const cases: Array<() => ReturnType<FetchLike>> = [
+      async () => { throw new Error("network down"); },
+      async () => ({ status: 503, json: async () => ({ text: "should not be used" }) }),
+      async () => ({ status: 200, json: async () => ({ text: "   " }) }),
+      async () => ({ status: 200, json: async () => ({}) }),
+      async () => ({ status: 200, json: async () => { throw new Error("not json"); } }),
+    ];
+    for (const respond of cases) {
+      const { post, calls } = stubPost(respond);
+      const d = new StoryDrillHandler(new StoryContentSource(story), post, () => true);
+      const r = await d.handle("banana");
+      expect(calls).toHaveLength(1);
+      expect(GENTLE_LINES).toContain(r.responseText);
+      expect(r.contentChanged).toBeUndefined();
+    }
+  });
+
+  it("no answer within 8 s: aborts and falls back to the gentle line", async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    const { post } = stubPost(({ init }) => {
+      signal = init.signal;
+      return new Promise(() => {}); // never answers, ignores the signal
+    });
+    const d = new StoryDrillHandler(new StoryContentSource(story), post, () => true);
+    let result: string | undefined;
+    const pending = d.handle("banana").then((r) => { result = r.responseText; });
+    await vi.advanceTimersByTimeAsync(IMPROVISE_TIMEOUT_MS - 1);
+    expect(result).toBeUndefined();
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await pending;
+    expect(IMPROVISE_TIMEOUT_MS).toBe(8000);
+    expect(signal?.aborted).toBe(true);
+    expect(GENTLE_LINES).toContain(result);
+  });
+
+  it("a long reply is trimmed to 2 sentences and 240 characters, as plain text", async () => {
+    const { post } = stubPost(ok("**Oh** my! That is <b>lovely</b>. A third sentence. A fourth one."));
+    const d = new StoryDrillHandler(new StoryContentSource(story), post, () => true);
+    expect((await d.handle("banana")).responseText).toBe("Oh my! That is lovely.");
+
+    const huge = ok(`${"word ".repeat(100)}end.`);
+    const r = await new StoryDrillHandler(new StoryContentSource(story), stubPost(huge).post, () => true).handle("banana");
+    expect(r.responseText.length).toBeLessThanOrEqual(240);
+    expect(r.responseText.length).toBeGreaterThan(200);
+  });
+
+  it("cleanReply rules", () => {
+    expect(cleanReply("One. Two! Three?")).toBe("One. Two!");
+    expect(cleanReply("No end punctuation")).toBe("No end punctuation");
+    expect(cleanReply("# Title\n\n- item see https://x.example/a now")).toBe("Title - item see now");
+    expect(cleanReply("a".repeat(500)).length).toBeLessThanOrEqual(240);
+    expect(cleanReply(`${"ab ".repeat(200)}`).length).toBeLessThanOrEqual(240);
+    expect(cleanReply("")).toBe("");
+    expect(cleanReply(" \n ")).toBe("");
+    expect(cleanReply(undefined)).toBe("");
+    expect(cleanReply(42)).toBe("");
   });
 });
 
@@ -160,7 +299,7 @@ describe("privacy end to end (S5)", () => {
     expect(review.length).toBe(0);
   });
 
-  it("no storybook module makes network calls", async () => {
+  it("no storybook module makes network calls of its own (the only call is the injected one in drill.ts)", async () => {
     // node:* imported by name so the browser-only tsconfig needs no @types/node.
     const FS: string = "node:fs";
     const URLMOD: string = "node:url";
@@ -171,6 +310,53 @@ describe("privacy end to end (S5)", () => {
       const code = fs.readFileSync(dir + f, "utf8");
       expect(code, f).not.toMatch(/\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource/);
     }
+  });
+
+  it("with improvisation on, the utterance is sent but never stored (S8)", async () => {
+    const node = { connect() {} };
+    const ctx = {
+      state: "running", destination: node,
+      decodeAudioData: async () => ({}) as AudioBuffer, createBufferSource: () => { throw new Error("no audio"); },
+      createAnalyser: () => ({ fftSize: 2048, frequencyBinCount: 1024, getByteTimeDomainData: (a: Uint8Array) => a.fill(128), connect() {} }),
+      createMediaStreamSource: () => node, resume: async () => {}, close: async () => {},
+    };
+    const written: Array<[string, string]> = [];
+    const track = (s: Storage): Storage => {
+      const set = s.setItem.bind(s);
+      s.setItem = (k, v) => { written.push([k, v]); set(k, v); };
+      return s;
+    };
+    const session = track(memoryStorage());
+    const review = track(memoryStorage());
+    const bus = new EventTarget();
+    const spoken: string[] = [];
+    let release = () => {};
+    const speak = async (t: string) => {
+      spoken.push(t);
+      if (spoken.length === 1) await new Promise<void>((r) => { release = r; });
+    };
+    const { post, calls } = stubPost(ok("What a MARKERREPLY idea!"));
+    const src = new StoryContentSource(story);
+    const c = createSkeleton({
+      adapter: { content: src, drill: new StoryDrillHandler(src, post, () => true) },
+      audioContext: ctx as never, audioDestination: node as never, vadAudioContext: ctx as never,
+      getUserMedia: async () => ({ getTracks: () => [] }),
+      speechRecognitionFactory: () => recogniser("MARKERWORD purple banana"),
+      speak, sessionStorage: session, reviewStorage: review, eventBus: bus,
+    });
+    await c.start();
+    bus.dispatchEvent(new CustomEvent("speechstart"));
+    release();
+    bus.dispatchEvent(new CustomEvent("speechend"));
+    await ticks(30);
+    c.dispose();
+
+    expect(calls).toHaveLength(1);
+    expect(JSON.parse(calls[0]!.init.body).utterance).toMatch(/MARKERWORD/);
+    expect(spoken).toContain("What a MARKERREPLY idea!");
+    expect(new Set(written.map(([k]) => k))).toEqual(new Set(["skeleton:session"]));
+    for (const [, v] of written) expect(v).not.toMatch(/MARKERWORD|MARKERREPLY/i);
+    expect(review.length).toBe(0);
   });
 });
 
